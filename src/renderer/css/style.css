@@ -298,3 +298,227 @@ body.ui-font-large table, body.ui-font-xlarge table { font-size:1em; }
   .settings-zoombar { flex-wrap:wrap; }
   .settings-zoombar-label { width:100%; }
 }
+
+
+/* =====================================================================
+   طبقة التصميم المجسّم (Depth Layer)
+   أسطح مرفوعة بظلال متعددة الطبقات، أزرار بحافة سفلية، حقول غائرة، وجداول منظمة.
+   تُحمَّل في نهاية الملف عمدًا لتتغلب على القواعد السابقة دون تغيير أي HTML.
+   ===================================================================== */
+:root {
+  --brand-50:#effaf8; --brand-100:#d5f3ee; --brand-200:#a9e6dd;
+  --brand-400:#2bb3a3; --brand-500:#14958a; --brand-600:#0f766e; --brand-700:#0c5f59; --brand-800:#0a4b46; --brand-900:#073a36;
+  --ink-900:#14231f; --ink-700:#34443f; --ink-500:#64756f; --ink-400:#8a9a94;
+  --line:#dde5e2; --line-soft:#e9efed;
+  --surface:#ffffff; --surface-2:#f6f9f8; --canvas:#e9eff0;
+  --danger:#d93636; --danger-700:#b42525; --ok:#16a34a;
+
+  /* ثلاث درجات ارتفاع */
+  --lift-1: 0 1px 0 rgba(255,255,255,.9) inset, 0 1px 2px rgba(10,50,45,.08), 0 3px 8px -2px rgba(10,50,45,.08);
+  --lift-2: 0 1px 0 rgba(255,255,255,.95) inset, 0 2px 4px rgba(10,50,45,.07), 0 10px 22px -8px rgba(10,50,45,.18);
+  --lift-3: 0 1px 0 rgba(255,255,255,.95) inset, 0 4px 8px rgba(10,50,45,.08), 0 24px 48px -12px rgba(10,50,45,.32);
+  --well: inset 0 2px 4px rgba(10,50,45,.08), inset 0 0 0 1px rgba(10,50,45,.02);
+  --radius: 14px;
+}
+
+body {
+  background:
+    radial-gradient(1200px 500px at 85% -10%, rgba(20,149,138,.10), transparent 60%),
+    linear-gradient(180deg, #eef3f3 0%, var(--canvas) 100%);
+  background-attachment: fixed;
+  color: var(--ink-900);
+}
+
+/* ---------- الشريط العلوي والتبويبات ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: 50;
+  background: linear-gradient(180deg, var(--brand-500) 0%, var(--brand-700) 100%);
+  box-shadow: 0 1px 0 rgba(255,255,255,.18) inset, 0 -2px 0 rgba(0,0,0,.12) inset, 0 6px 18px -6px rgba(7,58,54,.55);
+  padding: 13px 24px;
+}
+.topbar h1 { font-size: 18px; font-weight: 800; letter-spacing: .2px; text-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.topbar .status {
+  background: rgba(0,0,0,.16);
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.22), 0 1px 0 rgba(255,255,255,.14);
+  padding: 6px 14px;
+}
+
+.tabs {
+  position: sticky; top: 52px; z-index: 40;
+  gap: 6px; padding: 10px 16px;
+  background: linear-gradient(180deg, #ffffff, #f3f7f6);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 8px 16px -12px rgba(10,50,45,.35);
+  scrollbar-width: thin;
+}
+.tab-btn {
+  padding: 10px 16px; border-radius: 11px; border: 1px solid transparent;
+  color: var(--ink-500); font-weight: 600;
+  transition: background .15s, color .15s, box-shadow .15s, transform .15s;
+}
+.tab-btn:hover { background: var(--brand-50); color: var(--brand-700); }
+.tab-btn.active {
+  color: #fff; border-color: var(--brand-800);
+  background: linear-gradient(180deg, var(--brand-500), var(--brand-600));
+  box-shadow: 0 1px 0 rgba(255,255,255,.28) inset, 0 3px 0 var(--brand-800), 0 8px 14px -6px rgba(7,58,54,.5);
+  transform: translateY(-1px);
+}
+
+#content { padding: 24px; }
+
+/* ---------- البطاقات ---------- */
+.card, .about-card, .settings-nav, .settings-zoombar {
+  background: linear-gradient(180deg, #ffffff 0%, #fbfdfc 100%);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  box-shadow: var(--lift-2);
+}
+.card { padding: 22px; margin-bottom: 20px; }
+.card h2 {
+  font-size: 17px; font-weight: 800; color: var(--ink-900);
+  padding-bottom: 12px; margin-bottom: 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+/* ---------- شريط الأدوات والحقول (غائرة) ---------- */
+.toolbar { gap: 10px; padding: 12px; margin-bottom: 18px; background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: 12px; box-shadow: var(--well); }
+.toolbar input, .toolbar select,
+.form-group input, .form-group select, .form-group textarea,
+.login-form-group input {
+  background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: var(--well); color: var(--ink-900);
+  transition: border-color .15s, box-shadow .15s;
+}
+.toolbar input:focus, .toolbar select:focus,
+.form-group input:focus, .form-group select:focus, .form-group textarea:focus {
+  outline: none; border-color: var(--brand-500);
+  box-shadow: var(--well), 0 0 0 3px rgba(20,149,138,.22);
+}
+.form-group label { font-weight: 700; color: var(--ink-700); }
+
+/* شريط يحتوي عنوانًا فقط (مثل ترويسة فاتورة البيع): بلا إطار غائر */
+.toolbar:has(> h2) { background: none; border: none; box-shadow: none; padding: 0 0 12px; border-bottom: 1px solid var(--line-soft); }
+.toolbar h2 { border: none; padding: 0; margin: 0; }
+.cart-summary-row input, .cart-row-unit input { background:#fff; border:1px solid var(--line); border-radius:9px; box-shadow: var(--well); }
+.cart-summary-row input:focus, .cart-row-unit input:focus { outline:none; border-color: var(--brand-500); box-shadow: var(--well), 0 0 0 3px rgba(20,149,138,.22); }
+
+/* ---------- الأزرار (مفتاح مجسّم بحافة سفلية) ---------- */
+.btn {
+  position: relative; font-weight: 700; border-radius: 10px;
+  color: #fff; border: 1px solid var(--brand-800);
+  background: linear-gradient(180deg, var(--brand-500) 0%, var(--brand-600) 100%);
+  box-shadow: 0 1px 0 rgba(255,255,255,.3) inset, 0 3px 0 var(--brand-800), 0 8px 12px -6px rgba(7,58,54,.45);
+  transition: transform .08s, box-shadow .08s, filter .15s;
+}
+.btn:hover { background: linear-gradient(180deg, #19a698 0%, var(--brand-600) 100%); filter: brightness(1.03); }
+.btn:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(255,255,255,.2) inset, 0 1px 0 var(--brand-800); }
+.btn.secondary { background: linear-gradient(180deg, #7b8a85, #5b6a65); border-color: #46534f; box-shadow: 0 1px 0 rgba(255,255,255,.3) inset, 0 3px 0 #46534f, 0 8px 12px -6px rgba(30,40,38,.4); }
+.btn.secondary:hover { background: linear-gradient(180deg, #86958f, #62716c); }
+.btn.secondary:active { box-shadow: 0 1px 0 rgba(255,255,255,.2) inset, 0 1px 0 #46534f; }
+.btn.danger { background: linear-gradient(180deg, #ec4a4a, var(--danger)); border-color: var(--danger-700); box-shadow: 0 1px 0 rgba(255,255,255,.3) inset, 0 3px 0 var(--danger-700), 0 8px 12px -6px rgba(120,20,20,.45); }
+.btn.danger:active { box-shadow: 0 1px 0 rgba(255,255,255,.2) inset, 0 1px 0 var(--danger-700); }
+.btn.small { padding: 5px 10px; border-radius: 8px; box-shadow: 0 1px 0 rgba(255,255,255,.3) inset, 0 2px 0 var(--brand-800), 0 5px 8px -4px rgba(7,58,54,.4); }
+.btn.small.secondary { box-shadow: 0 1px 0 rgba(255,255,255,.3) inset, 0 2px 0 #46534f, 0 5px 8px -4px rgba(30,40,38,.4); }
+.btn.small.danger { box-shadow: 0 1px 0 rgba(255,255,255,.3) inset, 0 2px 0 var(--danger-700), 0 5px 8px -4px rgba(120,20,20,.4); }
+.btn.small:active { transform: translateY(1px); }
+.btn:focus-visible, .tab-btn:focus-visible, .category-tab:focus-visible { outline: 3px solid rgba(20,149,138,.45); outline-offset: 2px; }
+
+/* ---------- الجداول (منظمة، رأس بارز، صفوف متناوبة) ---------- */
+table { border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: var(--lift-1); background: #fff; }
+th {
+  background: linear-gradient(180deg, #f7faf9, #eaf1ef);
+  color: var(--ink-700); font-weight: 800; font-size: 12.5px;
+  border-bottom: 1px solid var(--line); box-shadow: 0 1px 0 #fff inset;
+  padding: 11px 12px; white-space: nowrap;
+}
+td { padding: 11px 12px; border-bottom: 1px solid var(--line-soft); color: var(--ink-900); vertical-align: middle; }
+tbody tr:nth-child(even) { background: #fafcfb; }
+tbody tr { transition: background .12s; }
+tbody tr:hover { background: var(--brand-50); }
+tbody tr:last-child td { border-bottom: none; }
+
+/* ---------- الشارات ---------- */
+.badge {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; font-weight: 700;
+  border: 1px solid rgba(0,0,0,.06); box-shadow: 0 1px 0 rgba(255,255,255,.7) inset, 0 1px 2px rgba(0,0,0,.06);
+}
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .85; }
+
+/* ---------- بطاقات الإحصاء (صف منظم + شريط لون جانبي) ---------- */
+.stat-cards { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 20px; }
+.stat-card {
+  position: relative; padding: 18px 16px 16px; text-align: right; overflow: hidden;
+  background: linear-gradient(180deg, #ffffff, #f6faf9);
+  border: 1px solid var(--line-soft); border-radius: var(--radius);
+  box-shadow: var(--lift-2);
+}
+.stat-card::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 5px; background: linear-gradient(180deg, var(--brand-400), var(--brand-700)); }
+.stat-card .num { font-size: 24px; font-weight: 800; letter-spacing: -.2px; font-variant-numeric: tabular-nums; }
+.stat-card .label { font-size: 12.5px; font-weight: 600; color: var(--ink-500); margin-top: 6px; }
+
+/* ---------- النوافذ المنبثقة ---------- */
+.modal-overlay { background: rgba(7,40,37,.48); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.modal {
+  background: linear-gradient(180deg, #fff, #fbfdfc); border: 1px solid var(--line-soft);
+  border-radius: 18px; box-shadow: var(--lift-3); padding: 26px;
+  animation: modalRise .22s ease-out;
+}
+.modal h3 { font-size: 17px; font-weight: 800; padding-bottom: 12px; border-bottom: 1px solid var(--line-soft); }
+.modal-actions { padding-top: 14px; border-top: 1px solid var(--line-soft); margin-top: 20px; }
+@keyframes modalRise { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
+
+/* ---------- نقطة البيع ---------- */
+.category-tab { border: 1px solid var(--line); background: linear-gradient(180deg, #fff, #f3f7f6); box-shadow: 0 1px 0 #fff inset, 0 2px 0 #d4dedb; font-weight: 600; }
+.category-tab:hover { border-color: var(--brand-500); background: var(--brand-50); }
+.category-tab.active { background: linear-gradient(180deg, var(--brand-500), var(--brand-600)); border-color: var(--brand-800); box-shadow: 0 1px 0 rgba(255,255,255,.28) inset, 0 2px 0 var(--brand-800); }
+.branch-tab.active { background: linear-gradient(180deg, #19635e, var(--brand-800)); border-color: var(--brand-900); }
+
+.product-grid { border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); box-shadow: var(--well); padding: 10px; gap: 12px; }
+.product-card {
+  background: linear-gradient(180deg, #fff, #f4f8f7); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: 0 1px 0 #fff inset, 0 2px 0 #d4dedb, 0 8px 12px -8px rgba(10,50,45,.3);
+  transition: transform .14s, box-shadow .14s, border-color .14s;
+}
+.product-card:hover { background: #fff; border-color: var(--brand-500); transform: translateY(-3px); box-shadow: 0 1px 0 #fff inset, 0 2px 0 var(--brand-200), 0 14px 18px -10px rgba(10,50,45,.38); }
+.product-card:active { transform: translateY(0); }
+.product-card-price { font-weight: 800; }
+
+.cart-panel { background: linear-gradient(180deg, #fff, #fafdfc); border: 1px solid var(--line-soft); border-radius: var(--radius); box-shadow: var(--lift-2); }
+.cart-panel-header { border-bottom: 1px solid var(--line-soft); }
+.cart-count-badge { background: linear-gradient(180deg, var(--brand-500), var(--brand-700)); box-shadow: 0 1px 0 rgba(255,255,255,.3) inset, 0 2px 4px rgba(7,58,54,.35); }
+.cart-row { background: var(--surface-2); border: 1px solid var(--line-soft); box-shadow: 0 1px 0 #fff inset, 0 1px 2px rgba(10,50,45,.06); }
+.qty-stepper { border-color: var(--line); box-shadow: var(--well); }
+.qty-stepper button { background: linear-gradient(180deg, #fff, #eef4f2); }
+.cart-summary-total { border-top: 1px solid var(--line); background: var(--brand-50); border-radius: 10px; padding: 12px; margin-top: 8px; box-shadow: var(--well); }
+
+.held-invoices-bar { border-radius: var(--radius); box-shadow: var(--lift-1); }
+.held-chip { border-radius: 12px; box-shadow: var(--lift-1); }
+
+/* ---------- الإعدادات والصلاحيات وحول البرنامج ---------- */
+.settings-nav-item { border: 1px solid transparent; }
+.settings-nav-item:hover { background: var(--surface-2); }
+.settings-nav-item.active { background: linear-gradient(180deg, var(--brand-50), var(--brand-100)); border-color: var(--brand-200); box-shadow: 0 1px 0 #fff inset, 0 2px 6px -2px rgba(10,50,45,.2); }
+.zoom-btn { box-shadow: 0 1px 0 #fff inset, 0 2px 0 var(--brand-200); }
+.zoom-btn:active { transform: translateY(1px); box-shadow: none; }
+.permissions-grid { box-shadow: var(--well); }
+.about-hero { box-shadow: var(--lift-3); border: 1px solid rgba(255,255,255,.15); }
+.about-feature { box-shadow: 0 1px 0 #fff inset, 0 2px 0 var(--brand-100); }
+.about-info-item { box-shadow: var(--well); }
+
+/* ---------- شاشة الدخول ---------- */
+.login-card { border-radius: 22px; box-shadow: 0 1px 0 #fff inset, 0 4px 8px rgba(0,0,0,.12), 0 34px 70px -14px rgba(0,0,0,.5); }
+.login-icon-badge { box-shadow: 0 2px 0 rgba(255,255,255,.4) inset, 0 5px 0 #0b5a54, 0 14px 22px -8px rgba(7,58,54,.6); }
+.login-btn { border: 1px solid var(--brand-800); box-shadow: 0 1px 0 rgba(255,255,255,.3) inset, 0 4px 0 var(--brand-800), 0 14px 20px -8px rgba(7,58,54,.5); }
+.login-btn:hover { transform: translateY(-1px); }
+.login-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--brand-800); }
+
+/* ---------- شريط التمرير ---------- */
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-track { background: #e4ecea; border-radius: 10px; box-shadow: var(--well); }
+::-webkit-scrollbar-thumb { background: linear-gradient(180deg, #9fb5b0, #7c958f); border-radius: 10px; border: 2px solid #e4ecea; }
+::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, var(--brand-400), var(--brand-600)); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media print { .topbar, .tabs { position: static; box-shadow: none; } }
