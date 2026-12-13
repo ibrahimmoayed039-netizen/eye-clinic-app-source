@@ -243,6 +243,7 @@ async function openDeliverSpecialOrderModal(id) {
         </div>
       </div>
       <div class="form-group"><label>مبلغ إضافي يُدفع الآن (بخلاف العربون)</label><input id="do-paid" inputmode="decimal" value="0" oninput="formatNumberInput(this)"></div>
+      <div id="do-summary" style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9;font-size:14px"></div>
       <div class="modal-actions">
         <button class="btn secondary" onclick="this.closest('.modal-overlay').remove()">إلغاء</button>
         <button class="btn" onclick="submitDeliverSpecialOrder(${id})">✅ تسليم وإصدار فاتورة</button>
@@ -250,6 +251,31 @@ async function openDeliverSpecialOrderModal(id) {
     </div>
   `;
   document.body.appendChild(overlay);
+  const deposit = order.deposit_amount || 0;
+  const updateDeliverSummary = () => {
+    const qty = parseFloat(document.getElementById('do-qty').value) || 1;
+    const price = unformatNumber(document.getElementById('do-price').value) || 0;
+    const discount = unformatNumber(document.getElementById('do-discount').value) || 0;
+    const extra = unformatNumber(document.getElementById('do-paid').value) || 0;
+    const total = Math.max(0, qty * price - discount);
+    const box = document.getElementById('do-summary');
+    if (!box) return;
+    const f = n => Number(n).toLocaleString('ar') + ' د.ع';
+    if (deposit > total) {
+      box.style.background = '#fef3c7';
+      box.innerHTML = `⚠️ إجمالي الفاتورة <b>${f(total)}</b> أقل من العربون <b>${f(deposit)}</b> — يجب إرجاع <b style="color:#b45309">${f(deposit - total)}</b> للزبون.`;
+    } else {
+      box.style.background = '#f1f5f9';
+      const remaining = total - deposit - extra;
+      box.innerHTML = `إجمالي الفاتورة: <b>${f(total)}</b> — المتبقي على الزبون: <b>${f(Math.max(0, remaining))}</b>`;
+    }
+  };
+  ['do-qty', 'do-price', 'do-discount', 'do-paid', 'do-product'].forEach(i => {
+    const el = document.getElementById(i);
+    el.addEventListener('input', updateDeliverSummary);
+    el.addEventListener('change', updateDeliverSummary);
+  });
+  updateDeliverSummary();
   document.getElementById('do-product').addEventListener('change', function () {
     const opt = this.selectedOptions[0];
     const price = opt ? opt.dataset.price : null;
@@ -271,7 +297,8 @@ async function submitDeliverSpecialOrder(id) {
   try {
     const result = await API.post(`/api/special-orders/${id}/deliver`, payload);
     closeTopModal();
-    showAlertModal(`✅ تم تسليم الطلب وإصدار فاتورة رقم ${result.invoice_number.replace('INV-', '')} بنجاح`);
+    showAlertModal(`✅ تم تسليم الطلب وإصدار فاتورة رقم ${result.invoice_number.replace('INV-', '')} بنجاح` +
+      (result.refund_due > 0 ? `\n\n⚠️ العربون أكبر من إجمالي الفاتورة، يجب إرجاع ${Number(result.refund_due).toLocaleString('ar')} د.ع للزبون.` : ''));
     await promptPrintChoice(result.invoice_id);
     loadSpecialOrders();
   } catch (err) {

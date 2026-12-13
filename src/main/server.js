@@ -36,18 +36,11 @@ function startServer(port, onReady) {
     }
   });
   app.put('/api/employees/:id', (req, res) => {
-    const { full_name, role, phone, active, permissions, password } = req.body;
+    const { full_name, role, phone, active, permissions } = req.body;
     if (!full_name || !String(full_name).trim()) return res.status(400).json({ error: 'اسم الموظف مطلوب' });
     const permsJson = (role === 'مدير' || !Array.isArray(permissions)) ? null : JSON.stringify(permissions);
-    // كلمة المرور اختيارية عند التعديل: إن أُرسلت (غير فارغة) يتم تغييرها، وإن لم تُرسل تبقى كما هي
-    const newPassword = password && String(password).trim() ? String(password).trim() : null;
-    if (newPassword) {
-      getDb().prepare('UPDATE employees SET full_name=?, role=?, phone=?, active=?, permissions=?, password=? WHERE id=?')
-        .run(full_name.trim(), role, phone, active ? 1 : 0, permsJson, newPassword, req.params.id);
-    } else {
-      getDb().prepare('UPDATE employees SET full_name=?, role=?, phone=?, active=?, permissions=? WHERE id=?')
-        .run(full_name.trim(), role, phone, active ? 1 : 0, permsJson, req.params.id);
-    }
+    getDb().prepare('UPDATE employees SET full_name=?, role=?, phone=?, active=?, permissions=? WHERE id=?')
+      .run(full_name.trim(), role, phone, active ? 1 : 0, permsJson, req.params.id);
     broadcast('employees'); res.json({ ok: true });
   });
   app.delete('/api/employees/:id', (req, res) => {
@@ -154,62 +147,21 @@ function startServer(port, onReady) {
 
   // ---------- الفئات ----------
   app.get('/api/categories', (req, res) => {
-    res.json(getDb().prepare('SELECT * FROM categories ORDER BY sort_order ASC, id ASC').all());
+    res.json(getDb().prepare('SELECT * FROM categories ORDER BY name').all());
   });
   app.post('/api/categories', (req, res) => {
     const { name, parent_id } = req.body;
     if (!name || !String(name).trim()) return res.status(400).json({ error: 'اسم الفئة مطلوب' });
     const parentId = parent_id ? Number(parent_id) : null;
     try {
-      const db = getDb();
-      const maxOrder = parentId
-        ? db.prepare('SELECT COALESCE(MAX(sort_order),0) m FROM categories WHERE parent_id=?').get(parentId)
-        : db.prepare('SELECT COALESCE(MAX(sort_order),0) m FROM categories WHERE parent_id IS NULL').get();
-      const info = db.prepare('INSERT INTO categories (name, parent_id, sort_order) VALUES (?, ?, ?)').run(name.trim(), parentId, maxOrder.m + 1);
+      const info = getDb().prepare('INSERT INTO categories (name, parent_id) VALUES (?, ?)').run(name.trim(), parentId);
       broadcast('categories');
-      res.json({ id: info.lastInsertRowid, name: name.trim(), parent_id: parentId, sort_order: maxOrder.m + 1 });
+      res.json({ id: info.lastInsertRowid, name: name.trim(), parent_id: parentId });
     } catch (err) {
-      // فريد الآن ضمن نفس الفئة الأب فقط، لذا يجب البحث عن التكرار بنفس الاسم + نفس الأب
-      const existing = getDb().prepare('SELECT * FROM categories WHERE name=? AND parent_id IS ?').get(name.trim(), parentId);
+      const existing = getDb().prepare('SELECT * FROM categories WHERE name=?').get(name.trim());
       if (existing) return res.json(existing);
       res.status(500).json({ error: err.message });
     }
-  });
-  app.put('/api/categories/:id', (req, res) => {
-    const { name } = req.body;
-    if (!name || !String(name).trim()) return res.status(400).json({ error: 'اسم الفئة مطلوب' });
-    const db = getDb();
-    const cat = db.prepare('SELECT * FROM categories WHERE id=?').get(req.params.id);
-    if (!cat) return res.status(404).json({ error: 'الفئة غير موجودة' });
-    try {
-      db.prepare('UPDATE categories SET name=? WHERE id=?').run(name.trim(), req.params.id);
-      // ملاحظة: المنتجات مرتبطة الآن بـ category_id، فإعادة التسمية تنعكس تلقائيًا
-      // على عرضها دون الحاجة لتحديث نصّي بالاسم (وتجنبًا لخلط فروع متشابهة الاسم)
-      broadcast('categories'); broadcast('products');
-      res.json({ ok: true, name: name.trim() });
-    } catch (err) {
-      res.status(500).json({ error: 'اسم الفئة مستخدم مسبقًا أو حدث خطأ: ' + err.message });
-    }
-  });
-  app.put('/api/categories/:id/move', (req, res) => {
-    const db = getDb();
-    const { direction } = req.body;
-    const cat = db.prepare('SELECT * FROM categories WHERE id=?').get(req.params.id);
-    if (!cat) return res.status(404).json({ error: 'الفئة غير موجودة' });
-    const neighbor = cat.parent_id
-      ? (direction === 'up'
-          ? db.prepare('SELECT * FROM categories WHERE parent_id=? AND sort_order < ? ORDER BY sort_order DESC LIMIT 1').get(cat.parent_id, cat.sort_order)
-          : db.prepare('SELECT * FROM categories WHERE parent_id=? AND sort_order > ? ORDER BY sort_order ASC LIMIT 1').get(cat.parent_id, cat.sort_order))
-      : (direction === 'up'
-          ? db.prepare('SELECT * FROM categories WHERE parent_id IS NULL AND sort_order < ? ORDER BY sort_order DESC LIMIT 1').get(cat.sort_order)
-          : db.prepare('SELECT * FROM categories WHERE parent_id IS NULL AND sort_order > ? ORDER BY sort_order ASC LIMIT 1').get(cat.sort_order));
-    if (!neighbor) return res.json({ ok: true });
-    const swap = db.transaction(() => {
-      db.prepare('UPDATE categories SET sort_order=? WHERE id=?').run(neighbor.sort_order, cat.id);
-      db.prepare('UPDATE categories SET sort_order=? WHERE id=?').run(cat.sort_order, neighbor.id);
-    });
-    swap();
-    broadcast('categories'); res.json({ ok: true });
   });
   app.delete('/api/categories/:id', (req, res) => {
     const db = getDb();
@@ -221,60 +173,22 @@ function startServer(port, onReady) {
 
   // ---------- المنتجات ----------
   app.get('/api/products', (req, res) => {
-    const db = getDb();
-    const cats = db.prepare('SELECT * FROM categories').all();
-    const catById = new Map(cats.map(c => [c.id, c]));
-    const rows = db.prepare('SELECT * FROM products ORDER BY sort_order ASC, id ASC').all();
-    // نعيد بناء اسم الفئة المعروض من category_id دائمًا (بدل الاعتماد على النص المخزَّن)
-    // حتى تظهر الفروع المتشابهة الاسم بوضوح: "الفئة الرئيسية / اسم الفرع"
-    const withCategoryLabel = rows.map(p => {
-      let categoryLabel = p.category || '';
-      const cat = p.category_id ? catById.get(p.category_id) : null;
-      if (cat) {
-        const parent = cat.parent_id ? catById.get(cat.parent_id) : null;
-        categoryLabel = parent ? `${parent.name} / ${cat.name}` : cat.name;
-      }
-      return { ...p, category: categoryLabel };
-    });
-    res.json(withCategoryLabel);
+    res.json(getDb().prepare('SELECT * FROM products ORDER BY id DESC').all());
   });
   app.post('/api/products', (req, res) => {
-    const { name, category_id, barcode, price, cost, stock_qty } = req.body;
+    const { name, category, barcode, price, cost, stock_qty } = req.body;
     if (!name || !String(name).trim()) return res.status(400).json({ error: 'اسم المنتج مطلوب' });
     if (Number(price) < 0 || Number(cost) < 0 || Number(stock_qty) < 0) return res.status(400).json({ error: 'لا يمكن أن يكون السعر أو التكلفة أو الكمية بقيمة سالبة' });
-    const db = getDb();
-    const catId = category_id ? Number(category_id) : null;
-    const cat = catId ? db.prepare('SELECT * FROM categories WHERE id=?').get(catId) : null;
-    const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order),0) m FROM products').get();
-    const info = db.prepare('INSERT INTO products (name, category, category_id, barcode, price, cost, stock_qty, sort_order) VALUES (?,?,?,?,?,?,?,?)')
-      .run(name.trim(), cat ? cat.name : '', catId, barcode, price || 0, cost || 0, stock_qty || 0, maxOrder.m + 1);
+    const info = getDb().prepare('INSERT INTO products (name, category, barcode, price, cost, stock_qty) VALUES (?,?,?,?,?,?)')
+      .run(name.trim(), category, barcode, price || 0, cost || 0, stock_qty || 0);
     broadcast('products'); res.json({ id: info.lastInsertRowid });
   });
   app.put('/api/products/:id', (req, res) => {
-    const { name, category_id, barcode, price, cost, stock_qty } = req.body;
+    const { name, category, barcode, price, cost, stock_qty } = req.body;
     if (!name || !String(name).trim()) return res.status(400).json({ error: 'اسم المنتج مطلوب' });
     if (Number(price) < 0 || Number(cost) < 0 || Number(stock_qty) < 0) return res.status(400).json({ error: 'لا يمكن أن يكون السعر أو التكلفة أو الكمية بقيمة سالبة' });
-    const db = getDb();
-    const catId = category_id ? Number(category_id) : null;
-    const cat = catId ? db.prepare('SELECT * FROM categories WHERE id=?').get(catId) : null;
-    db.prepare('UPDATE products SET name=?, category=?, category_id=?, barcode=?, price=?, cost=?, stock_qty=? WHERE id=?')
-      .run(name.trim(), cat ? cat.name : '', catId, barcode, price, cost, stock_qty, req.params.id);
-    broadcast('products'); res.json({ ok: true });
-  });
-  app.put('/api/products/:id/move', (req, res) => {
-    const db = getDb();
-    const { direction } = req.body;
-    const prod = db.prepare('SELECT * FROM products WHERE id=?').get(req.params.id);
-    if (!prod) return res.status(404).json({ error: 'المنتج غير موجود' });
-    const neighbor = direction === 'up'
-      ? db.prepare('SELECT * FROM products WHERE sort_order < ? ORDER BY sort_order DESC LIMIT 1').get(prod.sort_order)
-      : db.prepare('SELECT * FROM products WHERE sort_order > ? ORDER BY sort_order ASC LIMIT 1').get(prod.sort_order);
-    if (!neighbor) return res.json({ ok: true });
-    const swap = db.transaction(() => {
-      db.prepare('UPDATE products SET sort_order=? WHERE id=?').run(neighbor.sort_order, prod.id);
-      db.prepare('UPDATE products SET sort_order=? WHERE id=?').run(prod.sort_order, neighbor.id);
-    });
-    swap();
+    getDb().prepare('UPDATE products SET name=?, category=?, barcode=?, price=?, cost=?, stock_qty=? WHERE id=?')
+      .run(name.trim(), category, barcode, price, cost, stock_qty, req.params.id);
     broadcast('products'); res.json({ ok: true });
   });
   app.delete('/api/products/:id', (req, res) => {
@@ -290,7 +204,9 @@ function startServer(port, onReady) {
   // ---------- الفواتير / المبيعات ----------
   app.get('/api/invoices', (req, res) => {
     const { employee_id, from, to, patient_id } = req.query;
-    let q = `SELECT i.*, p.full_name as patient_name, emp.full_name as employee_name
+    let q = `SELECT i.*, p.full_name as patient_name, emp.full_name as employee_name,
+             COALESCE((SELECT SUM(ii.qty * ii.unit_cost) FROM invoice_items ii WHERE ii.invoice_id=i.id),0) as total_cost,
+             i.total - COALESCE((SELECT SUM(ii.qty * ii.unit_cost) FROM invoice_items ii WHERE ii.invoice_id=i.id),0) as profit
              FROM invoices i LEFT JOIN patients p ON p.id=i.patient_id
              LEFT JOIN employees emp ON emp.id=i.employee_id WHERE 1=1`;
     const params = [];
@@ -329,10 +245,13 @@ function startServer(port, onReady) {
       const status = (b.paid_amount || 0) >= total ? 'مدفوعة' : ((b.paid_amount || 0) > 0 ? 'مدفوعة جزئياً' : 'غير مدفوعة');
       const info = insertInvoice.run(invoiceNumber, b.patient_id || null, b.employee_id || null, subtotal, b.discount || 0, total, b.paid_amount || 0, b.payment_method || 'نقدي', status, b.currency || 'IQD', b.exchange_rate || 1, b.notes || '');
       const invoiceId = info.lastInsertRowid;
-      const insertItem = getDb().prepare('INSERT INTO invoice_items (invoice_id, product_id, description, qty, unit_price, total) VALUES (?,?,?,?,?,?)');
+      const insertItem = getDb().prepare('INSERT INTO invoice_items (invoice_id, product_id, description, qty, unit_price, unit_cost, total) VALUES (?,?,?,?,?,?,?)');
       const updateStock = getDb().prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id=?');
+      const getProductCost = getDb().prepare('SELECT cost FROM products WHERE id=?');
       for (const it of b.items) {
-        insertItem.run(invoiceId, it.product_id || null, it.description, it.qty, it.unit_price, it.qty * it.unit_price);
+        // تكلفة الوحدة تُسجَّل وقت البيع من المنتج نفسه، حتى لا تتغير أرباح الفواتير القديمة لاحقًا
+        const unitCost = it.product_id ? Number((getProductCost.get(it.product_id) || {}).cost) || 0 : 0;
+        insertItem.run(invoiceId, it.product_id || null, it.description, it.qty, it.unit_price, unitCost, it.qty * it.unit_price);
         if (it.product_id) updateStock.run(it.qty, it.product_id);
       }
       if ((b.paid_amount || 0) > 0) {
@@ -378,13 +297,16 @@ function startServer(port, onReady) {
   // ---------- التقارير ----------
   app.get('/api/reports/summary', (req, res) => {
     const { from, to, employee_id } = req.query;
-    let q = `SELECT COUNT(*) as invoice_count, COALESCE(SUM(total),0) as total_sales, COALESCE(SUM(paid_amount),0) as total_paid
+    let q = `SELECT COUNT(*) as invoice_count, COALESCE(SUM(total),0) as total_sales, COALESCE(SUM(paid_amount),0) as total_paid,
+             COALESCE(SUM((SELECT SUM(ii.qty * ii.unit_cost) FROM invoice_items ii WHERE ii.invoice_id=invoices.id)),0) as total_cost
              FROM invoices WHERE 1=1`;
     const params = [];
     if (from) { q += ' AND date(invoice_date) >= date(?)'; params.push(from); }
     if (to) { q += ' AND date(invoice_date) <= date(?)'; params.push(to); }
     if (employee_id) { q += ' AND employee_id=?'; params.push(employee_id); }
-    res.json(getDb().prepare(q).get(...params));
+    const summary = getDb().prepare(q).get(...params);
+    summary.total_profit = summary.total_sales - summary.total_cost;
+    res.json(summary);
   });
 
   // ---------- الإعدادات ----------
@@ -601,7 +523,14 @@ function startServer(port, onReady) {
       const subtotal = qty * unitPrice;
       const total = Math.max(0, subtotal - discount);
       const extraPaidNow = Math.max(0, Number(b.paid_amount) || 0);
+      // المبلغ الإضافي المدفوع الآن لا يجوز أن يتجاوز المتبقي بعد خصم العربون (نفس قاعدة تسديد الفواتير)
+      const remainingAfterDeposit = Math.max(0, total - order.deposit_amount);
+      if (extraPaidNow > remainingAfterDeposit) {
+        return res.status(400).json({ error: `المبلغ المدفوع الآن (${extraPaidNow}) أكبر من المتبقي على الفاتورة بعد العربون (${remainingAfterDeposit})` });
+      }
       const totalPaid = Math.min(order.deposit_amount + extraPaidNow, total);
+      // إذا كان العربون أكبر من إجمالي الفاتورة، الفرق مبلغ مستحق للزبون ويجب إرجاعه إليه
+      const refundDue = Math.max(0, order.deposit_amount - total);
       const status = totalPaid >= total ? 'مدفوعة' : (totalPaid > 0 ? 'مدفوعة جزئياً' : 'غير مدفوعة');
       const invoiceNumber = 'INV-' + Date.now();
       const employeeId = b.employee_id || order.employee_id || null;
@@ -610,11 +539,12 @@ function startServer(port, onReady) {
         (invoice_number, patient_id, employee_id, subtotal, discount, total, paid_amount, payment_method, status, currency, exchange_rate, notes)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
       const info = insertInvoice.run(invoiceNumber, order.patient_id || null, employeeId, subtotal, discount, total, totalPaid,
-        b.payment_method || 'نقدي', status, 'IQD', 1, `طلب خاص رقم ${order.order_number.replace('SO-', '')}: ${order.item_description}`);
+        b.payment_method || 'نقدي', status, 'IQD', 1, `طلب خاص رقم ${order.order_number.replace('SO-', '')}: ${order.item_description}` + (refundDue > 0 ? ` | عربون زائد مستحق للزبون: ${refundDue}` : ''));
       const invoiceId = info.lastInsertRowid;
 
-      getDb().prepare('INSERT INTO invoice_items (invoice_id, product_id, description, qty, unit_price, total) VALUES (?,?,?,?,?,?)')
-        .run(invoiceId, b.product_id || null, order.item_description, qty, unitPrice, subtotal);
+      const soCost = b.product_id ? Number((getDb().prepare('SELECT cost FROM products WHERE id=?').get(b.product_id) || {}).cost) || 0 : 0;
+      getDb().prepare('INSERT INTO invoice_items (invoice_id, product_id, description, qty, unit_price, unit_cost, total) VALUES (?,?,?,?,?,?,?)')
+        .run(invoiceId, b.product_id || null, order.item_description, qty, unitPrice, soCost, subtotal);
       if (b.product_id) getDb().prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id=?').run(qty, b.product_id);
       if (totalPaid > 0) {
         getDb().prepare('INSERT INTO invoice_payments (invoice_id, amount, employee_id) VALUES (?,?,?)').run(invoiceId, totalPaid, employeeId);
@@ -622,7 +552,7 @@ function startServer(port, onReady) {
 
       getDb().prepare("UPDATE special_orders SET status='تم التسليم', invoice_id=? WHERE id=?").run(invoiceId, order.id);
       broadcast('special_orders'); broadcast('invoices'); broadcast('products');
-      res.json({ ok: true, invoice_id: invoiceId, invoice_number: invoiceNumber, total, paid_amount: totalPaid });
+      res.json({ ok: true, invoice_id: invoiceId, invoice_number: invoiceNumber, total, paid_amount: totalPaid, refund_due: refundDue });
     } catch (err) {
       res.status(500).json({ error: 'حدث خطأ أثناء تسليم الطلب وإصدار الفاتورة: ' + err.message });
     }
@@ -850,20 +780,6 @@ function startServer(port, onReady) {
   app.use((err, req, res, next) => {
     console.error('خطأ غير متوقع في الخادم:', err);
     res.status(500).json({ error: 'حدث خطأ غير متوقع في الخادم. حاول مرة أخرى.' });
-  });
-
-  server.on('error', (err) => {
-    if (err.code === 'EADDRINUSE') {
-      console.error(`المنفذ ${port} مستخدم بالفعل من برنامج آخر أو نسخة سابقة من البرنامج لم تُغلق بالكامل.`);
-      const { dialog } = require('electron');
-      dialog.showErrorBox(
-        'تعذّر تشغيل الخادم',
-        `المنفذ ${port} مستخدم بالفعل.\n\nتأكد من إغلاق أي نسخة سابقة من البرنامج (تحقق من مدير المهام)، ثم أعد فتح البرنامج.\n\nإذا استمرت المشكلة، يمكنك تغيير رقم المنفذ من إعدادات البرنامج.`
-      );
-      require('electron').app.quit();
-    } else {
-      console.error('خطأ في تشغيل الخادم:', err);
-    }
   });
 
   server.listen(port, '0.0.0.0', () => {

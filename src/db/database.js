@@ -58,7 +58,7 @@ function initDatabase(userDataPath) {
 
     CREATE TABLE IF NOT EXISTS categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
+      name TEXT UNIQUE NOT NULL,
       parent_id INTEGER
     );
 
@@ -66,7 +66,6 @@ function initDatabase(userDataPath) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       category TEXT,
-      category_id INTEGER,
       barcode TEXT,
       price REAL DEFAULT 0,
       cost REAL DEFAULT 0,
@@ -101,6 +100,7 @@ function initDatabase(userDataPath) {
       description TEXT,
       qty REAL DEFAULT 1,
       unit_price REAL DEFAULT 0,
+      unit_cost REAL DEFAULT 0,
       total REAL DEFAULT 0,
       FOREIGN KEY(invoice_id) REFERENCES invoices(id),
       FOREIGN KEY(product_id) REFERENCES products(id)
@@ -261,6 +261,14 @@ function initDatabase(userDataPath) {
     db.exec('ALTER TABLE supplier_transactions ADD COLUMN purchase_id INTEGER');
   }
 
+  // ترحيل تلقائي: إضافة عمود تكلفة الوحدة وقت البيع لبنود الفواتير (لحساب الأرباح في التقارير)
+  const invItemColumns = db.prepare("PRAGMA table_info(invoice_items)").all().map(c => c.name);
+  if (!invItemColumns.includes('unit_cost')) {
+    db.exec('ALTER TABLE invoice_items ADD COLUMN unit_cost REAL DEFAULT 0');
+    // الفواتير القديمة: نستخدم تكلفة المنتج الحالية كأفضل تقدير متاح
+    db.exec('UPDATE invoice_items SET unit_cost = COALESCE((SELECT cost FROM products WHERE products.id = invoice_items.product_id), 0) WHERE product_id IS NOT NULL');
+  }
+
   // ترحيل تلقائي: إضافة عمود الفئة الأب (لدعم الفروع) لقواعد البيانات القديمة
   const catColumns = db.prepare("PRAGMA table_info(categories)").all().map(c => c.name);
   if (!catColumns.includes('parent_id')) {
@@ -277,61 +285,6 @@ function initDatabase(userDataPath) {
   const employeeColumns = db.prepare("PRAGMA table_info(employees)").all().map(c => c.name);
   if (!employeeColumns.includes('permissions')) {
     db.exec('ALTER TABLE employees ADD COLUMN permissions TEXT');
-  }
-
-  // ترحيل تلقائي: إضافة عمود ترتيب العرض للفئات (يحافظ على الترتيب الحالي حسب الاسم كنقطة بداية)
-  const catOrderColumns = db.prepare("PRAGMA table_info(categories)").all().map(c => c.name);
-  if (!catOrderColumns.includes('sort_order')) {
-    db.exec('ALTER TABLE categories ADD COLUMN sort_order INTEGER DEFAULT 0');
-    const existingCats = db.prepare('SELECT id FROM categories ORDER BY name').all();
-    const setCatOrder = db.prepare('UPDATE categories SET sort_order=? WHERE id=?');
-    existingCats.forEach((c, i) => setCatOrder.run(i + 1, c.id));
-  }
-
-  // ترحيل تلقائي: كان اسم الفئة فريدًا في كل الجدول (UNIQUE عالمي)، ما يمنع تكرار
-  // نفس اسم الفرع (مثل "CYL -1.00") تحت أكثر من فئة رئيسية. نحوّله إلى فريد ضمن
-  // نفس الفئة الأب فقط، مع الحفاظ على كل البيانات الحالية.
-  const catTableDef = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='categories'").get();
-  if (catTableDef && /name\s+TEXT\s+UNIQUE/i.test(catTableDef.sql)) {
-    db.exec(`
-      CREATE TABLE categories_new (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        parent_id INTEGER,
-        sort_order INTEGER DEFAULT 0
-      );
-      INSERT INTO categories_new (id, name, parent_id, sort_order)
-        SELECT id, name, parent_id, sort_order FROM categories;
-      DROP TABLE categories;
-      ALTER TABLE categories_new RENAME TO categories;
-    `);
-  }
-  // فهرس فريد يمنع تكرار نفس الاسم داخل نفس الفئة الأب (ويسمح بتكراره بين فئات أب مختلفة)
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_name_parent ON categories(name, COALESCE(parent_id, 0));');
-
-  // ترحيل تلقائي: كانت المنتجات تُربط بفئتها عبر الاسم النصي فقط (عمود category)،
-  // وهذا كان يسبب تداخل الفروع المتشابهة الاسم تحت فئات أب مختلفة (مثل CYL -1.00
-  // تحت فلتر+ وديفل-). نضيف عمود category_id لربط دقيق بمعرّف الفئة، ونملأه تلقائيًا
-  // من الاسم الحالي لكل منتج (أفضل تطابق متاح وقت الترحيل).
-  const prodColumns = db.prepare("PRAGMA table_info(products)").all().map(c => c.name);
-  if (!prodColumns.includes('category_id')) {
-    db.exec('ALTER TABLE products ADD COLUMN category_id INTEGER');
-    const prodsToLink = db.prepare("SELECT id, category FROM products WHERE category IS NOT NULL AND category <> ''").all();
-    const findCatByName = db.prepare('SELECT id FROM categories WHERE name=? LIMIT 1');
-    const setProdCat = db.prepare('UPDATE products SET category_id=? WHERE id=?');
-    prodsToLink.forEach(p => {
-      const match = findCatByName.get(p.category);
-      if (match) setProdCat.run(match.id, p.id);
-    });
-  }
-
-  // ترحيل تلقائي: إضافة عمود ترتيب العرض للمنتجات (يحافظ على ترتيب العرض الحالي: الأحدث أولًا)
-  const prodOrderColumns = db.prepare("PRAGMA table_info(products)").all().map(c => c.name);
-  if (!prodOrderColumns.includes('sort_order')) {
-    db.exec('ALTER TABLE products ADD COLUMN sort_order INTEGER DEFAULT 0');
-    const existingProds = db.prepare('SELECT id FROM products ORDER BY id DESC').all();
-    const setProdOrder = db.prepare('UPDATE products SET sort_order=? WHERE id=?');
-    existingProds.forEach((p, i) => setProdOrder.run(i + 1, p.id));
   }
 
   const adminExists = db.prepare('SELECT COUNT(*) c FROM employees').get();
