@@ -7,7 +7,7 @@ async function renderAboutTab(container) {
 
   container.innerHTML = `
     <div class="about-hero">
-      <div class="about-hero-badge">🩺</div>
+      <img class="about-hero-logo" src="assets/logo.png" alt="شعار المسار الذهبي" draggable="false">
       <h1 class="about-hero-title">${clinicName}</h1>
       <p class="about-hero-sub">نظام متكامل لإدارة عيادات النظر — المرضى، المبيعات، المخزون، والتقارير في مكان واحد</p>
     </div>

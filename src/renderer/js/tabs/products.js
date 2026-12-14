@@ -85,30 +85,72 @@ function openCategoryManager() {
   renderCategoryList();
 }
 
+// حالة الانسدال (تبقى محفوظة عند إعادة الرسم بعد كل إضافة/ترتيب)
+let CAT_EXPANDED_MAIN = new Set();
+let CAT_EXPANDED_BRANCH = new Set();
+
+function toggleCatMain(id) {
+  CAT_EXPANDED_MAIN.has(id) ? CAT_EXPANDED_MAIN.delete(id) : CAT_EXPANDED_MAIN.add(id);
+  renderCategoryList();
+}
+function toggleCatBranch(id) {
+  CAT_EXPANDED_BRANCH.has(id) ? CAT_EXPANDED_BRANCH.delete(id) : CAT_EXPANDED_BRANCH.add(id);
+  renderCategoryList();
+}
+
+async function moveCategory(id, direction) {
+  try {
+    await API.put(`/api/categories/${id}/move`, { direction });
+    renderCategoryList();
+  } catch (err) {
+    showAlertModal('تعذر تغيير الترتيب: ' + err.message);
+  }
+}
+
+function catMoveButtons(id, index, total) {
+  return `
+    <button class="btn small secondary" title="تصعيد" ${index === 0 ? 'disabled style="opacity:.35;pointer-events:none"' : ''} onclick="event.stopPropagation(); moveCategory(${id}, 'up')">▲</button>
+    <button class="btn small secondary" title="تنزيل" ${index === total - 1 ? 'disabled style="opacity:.35;pointer-events:none"' : ''} onclick="event.stopPropagation(); moveCategory(${id}, 'down')">▼</button>`;
+}
+
 async function renderCategoryList() {
-  const cats = await API.get('/api/categories');
+  const [cats, products] = await Promise.all([API.get('/api/categories'), API.get('/api/products')]);
   ALL_CATEGORIES_CACHE = cats;
   const box = document.getElementById('cat-list');
   if (!box) return;
   const mains = cats.filter(c => !c.parent_id);
   if (!mains.length) { box.innerHTML = '<div class="empty" style="padding:10px">لا توجد فئات بعد</div>'; return; }
-  box.innerHTML = mains.map(m => {
+  box.innerHTML = mains.map((m, mi) => {
     const children = cats.filter(c => c.parent_id === m.id);
+    const mainOpen = CAT_EXPANDED_MAIN.has(m.id);
     return `
-      <div style="border-bottom:1px solid #eee;padding:6px 0">
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <span style="font-weight:600">${m.name}</span>
-          <div style="display:flex;gap:4px">
-            <button class="btn small secondary" onclick="addBranch(${m.id}, '${m.name.replace(/'/g, "")}')">+ فرع</button>
-            <button class="btn small danger" onclick="deleteCategory(${m.id}, ${children.length})">حذف</button>
+      <div class="cat-group">
+        <div class="cat-row cat-main" onclick="toggleCatMain(${m.id})">
+          <span class="cat-title"><span class="cat-caret">${mainOpen ? '▾' : '◂'}</span>${m.name}
+            <span class="cat-count">${children.length} فرع</span></span>
+          <div class="cat-actions">
+            ${catMoveButtons(m.id, mi, mains.length)}
+            <button class="btn small secondary" onclick="event.stopPropagation(); addBranch(${m.id}, '${m.name.replace(/'/g, "")}')">+ فرع</button>
+            <button class="btn small danger" onclick="event.stopPropagation(); deleteCategory(${m.id}, ${children.length})">حذف</button>
           </div>
         </div>
-        ${children.map(c => `
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0 5px 22px;color:#555;font-size:13px">
-            <span>└ ${c.name}</span>
-            <button class="btn small danger" onclick="deleteCategory(${c.id}, 0)">حذف</button>
+        ${mainOpen ? children.map((c, ci) => {
+          const items = products.filter(p => p.category === c.name);
+          const branchOpen = CAT_EXPANDED_BRANCH.has(c.id);
+          return `
+          <div class="cat-row cat-branch" onclick="toggleCatBranch(${c.id})">
+            <span class="cat-title"><span class="cat-caret">${branchOpen ? '▾' : '◂'}</span>└ ${c.name}
+              <span class="cat-count">${items.length} مادة</span></span>
+            <div class="cat-actions">
+              ${catMoveButtons(c.id, ci, children.length)}
+              <button class="btn small danger" onclick="event.stopPropagation(); deleteCategory(${c.id}, 0)">حذف</button>
+            </div>
           </div>
-        `).join('')}
+          ${branchOpen ? `<div class="cat-items">${items.length
+            ? items.map(p => `<div class="cat-item"><span>${p.name}</span><span class="cat-item-stock">المخزون: ${p.stock_qty}</span></div>`).join('')
+            : '<div class="cat-item" style="color:#999">لا توجد مواد في هذا الفرع بعد</div>'}</div>` : ''}`;
+        }).join('') : ''}
+        ${mainOpen && !children.length ? '<div class="cat-items"><div class="cat-item" style="color:#999">لا توجد فروع — أضف فرعًا بزر «+ فرع»</div></div>' : ''}
       </div>
     `;
   }).join('');
@@ -132,6 +174,7 @@ async function addBranch(parentId, parentName) {
   if (!name || !name.trim()) return;
   try {
     await API.post('/api/categories', { name: name.trim(), parent_id: parentId });
+    CAT_EXPANDED_MAIN.add(parentId); // ينسدل الفرع الجديد فورًا تحت فئته
     renderCategoryList();
   } catch (err) {
     showAlertModal('تعذر إضافة الفرع: ' + err.message);

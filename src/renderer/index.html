@@ -9,12 +9,12 @@
 
   <div id="login-screen" class="login-page">
     <div class="login-card">
-      <div class="login-icon-badge">🩺</div>
+      <img class="login-logo" src="assets/logo.png" alt="شعار المسار الذهبي" draggable="false">
       <h1 class="login-title">نظام إدارة عيادة النظر</h1>
       <p class="login-subtitle">سجّل دخولك للمتابعة</p>
       <div class="login-form-group">
-        <label>اسم المستخدم</label>
-        <input id="login-user" placeholder="أدخل اسم المستخدم">
+        <label>المستخدم</label>
+        <select id="login-user"><option value="">جارٍ تحميل المستخدمين...</option></select>
       </div>
       <div class="login-form-group">
         <label>كلمة المرور</label>
@@ -22,13 +22,13 @@
       </div>
       <div id="login-error" class="login-error"></div>
       <button class="login-btn" onclick="doLogin()">تسجيل الدخول</button>
-      <p class="login-hint">أول مرة؟ استخدم <b>admin</b> / <b>admin123</b> ثم غيّرها لاحقًا من تبويب الموظفين</p>
+      <p class="login-hint">أول مرة؟ اختر <b>admin</b> وأدخل كلمة المرور <b>admin123</b> ثم غيّرها لاحقًا من تبويب الموظفين</p>
     </div>
   </div>
 
   <div id="app" style="display:none">
     <div class="topbar">
-      <h1>🩺 نظام إدارة عيادة النظر</h1>
+      <h1 class="brand"><img class="brand-logo" src="assets/logo.png" alt="" draggable="false"><span>نظام إدارة عيادة النظر</span></h1>
       <div style="display:flex; align-items:center; gap:12px;">
         <span class="status" id="current-user"></span>
         <span class="status" id="conn-status">متصل بـ: ...</span>

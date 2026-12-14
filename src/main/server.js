@@ -61,6 +61,10 @@ function startServer(port, onReady) {
     getDb().prepare('DELETE FROM employees WHERE id=?').run(id);
     broadcast('employees'); res.json({ ok: true });
   });
+  // قائمة المستخدمين الفعّالين لشاشة الدخول (اختيار المستخدم بدل كتابة اسمه) — بدون كلمات المرور أو أي بيانات حساسة
+  app.get('/api/login-users', (req, res) => {
+    res.json(getDb().prepare('SELECT id, full_name, username, role FROM employees WHERE active=1 ORDER BY id').all());
+  });
   app.post('/api/login', (req, res) => {
     const { username, password } = req.body;
     const emp = getDb().prepare('SELECT * FROM employees WHERE username=? AND password=? AND active=1').get(username, password);
@@ -147,21 +151,46 @@ function startServer(port, onReady) {
 
   // ---------- الفئات ----------
   app.get('/api/categories', (req, res) => {
-    res.json(getDb().prepare('SELECT * FROM categories ORDER BY name').all());
+    res.json(getDb().prepare('SELECT * FROM categories ORDER BY sort_order, name').all());
   });
   app.post('/api/categories', (req, res) => {
     const { name, parent_id } = req.body;
     if (!name || !String(name).trim()) return res.status(400).json({ error: 'اسم الفئة مطلوب' });
     const parentId = parent_id ? Number(parent_id) : null;
     try {
-      const info = getDb().prepare('INSERT INTO categories (name, parent_id) VALUES (?, ?)').run(name.trim(), parentId);
+      // العنصر الجديد يوضع في آخر القائمة ضمن نفس المجموعة (الفئات الرئيسية أو فروع الفئة نفسها)
+      const maxRow = parentId
+        ? getDb().prepare('SELECT COALESCE(MAX(sort_order),0) m FROM categories WHERE parent_id=?').get(parentId)
+        : getDb().prepare('SELECT COALESCE(MAX(sort_order),0) m FROM categories WHERE parent_id IS NULL').get();
+      const sortOrder = maxRow.m + 1;
+      const info = getDb().prepare('INSERT INTO categories (name, parent_id, sort_order) VALUES (?, ?, ?)').run(name.trim(), parentId, sortOrder);
       broadcast('categories');
-      res.json({ id: info.lastInsertRowid, name: name.trim(), parent_id: parentId });
+      res.json({ id: info.lastInsertRowid, name: name.trim(), parent_id: parentId, sort_order: sortOrder });
     } catch (err) {
       const existing = getDb().prepare('SELECT * FROM categories WHERE name=?').get(name.trim());
       if (existing) return res.json(existing);
       res.status(500).json({ error: err.message });
     }
+  });
+  // تصعيد/تنزيل فئة أو فرع ضمن إخوته (نفس الأب)
+  app.put('/api/categories/:id/move', (req, res) => {
+    const db = getDb();
+    const direction = req.body.direction;
+    if (direction !== 'up' && direction !== 'down') return res.status(400).json({ error: 'اتجاه غير صالح' });
+    const cat = db.prepare('SELECT * FROM categories WHERE id=?').get(req.params.id);
+    if (!cat) return res.status(404).json({ error: 'الفئة غير موجودة' });
+    const siblings = cat.parent_id
+      ? db.prepare('SELECT id FROM categories WHERE parent_id=? ORDER BY sort_order, name').all(cat.parent_id)
+      : db.prepare('SELECT id FROM categories WHERE parent_id IS NULL ORDER BY sort_order, name').all();
+    const ids = siblings.map(r => r.id);
+    const i = ids.indexOf(cat.id);
+    const j = direction === 'up' ? i - 1 : i + 1;
+    if (j >= 0 && j < ids.length) {
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      const setOrder = db.prepare('UPDATE categories SET sort_order=? WHERE id=?');
+      db.transaction(() => ids.forEach((id, idx) => setOrder.run(idx + 1, id)))();
+    }
+    broadcast('categories'); res.json({ ok: true });
   });
   app.delete('/api/categories/:id', (req, res) => {
     const db = getDb();
@@ -305,7 +334,15 @@ function startServer(port, onReady) {
     if (to) { q += ' AND date(invoice_date) <= date(?)'; params.push(to); }
     if (employee_id) { q += ' AND employee_id=?'; params.push(employee_id); }
     const summary = getDb().prepare(q).get(...params);
-    summary.total_profit = summary.total_sales - summary.total_cost;
+    summary.total_profit = summary.total_sales - summary.total_cost; // الربح الإجمالي (قبل المصاريف)
+    // المصاريف في نفس الفترة ولنفس الموظف (إن حُدد)، ثم صافي الربح بعد خصمها
+    let eq = 'SELECT COALESCE(SUM(amount),0) t FROM expenses WHERE 1=1';
+    const eparams = [];
+    if (from) { eq += ' AND date(expense_date) >= date(?)'; eparams.push(from); }
+    if (to) { eq += ' AND date(expense_date) <= date(?)'; eparams.push(to); }
+    if (employee_id) { eq += ' AND employee_id=?'; eparams.push(employee_id); }
+    summary.total_expenses = getDb().prepare(eq).get(...eparams).t;
+    summary.net_profit = summary.total_profit - summary.total_expenses;
     res.json(summary);
   });
 

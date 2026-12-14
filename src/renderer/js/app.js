@@ -18,15 +18,36 @@ const TABS = [
 
 let activeTab = 'patients';
 
+// تحميل قائمة المستخدمين في شاشة الدخول وتحديد آخر مستخدم دخل به هذا الجهاز
+async function loadLoginUsers() {
+  const select = document.getElementById('login-user');
+  const errBox = document.getElementById('login-error');
+  if (!select) return;
+  try {
+    const users = await API.get('/api/login-users');
+    if (!users.length) { select.innerHTML = '<option value="">لا يوجد مستخدمون</option>'; return; }
+    const last = localStorage.getItem('clinic_last_login_user');
+    select.innerHTML = users.map(u => `<option value="${u.username}">${u.full_name} (${u.role})</option>`).join('');
+    if (last && users.some(u => u.username === last)) select.value = last;
+    errBox.textContent = '';
+  } catch (e) {
+    select.innerHTML = '<option value="">تعذر تحميل المستخدمين</option>';
+    errBox.textContent = 'تعذر الاتصال بالخادم: ' + e.message;
+  }
+}
+
 async function doLogin() {
   const username = document.getElementById('login-user').value.trim();
   const password = document.getElementById('login-pass').value;
   const errBox = document.getElementById('login-error');
   errBox.textContent = '';
+  if (!username) { errBox.textContent = 'اختر المستخدم أولًا'; return; }
   try {
     const user = await API.post('/api/login', { username, password });
     CURRENT_USER = user;
     localStorage.setItem('clinic_user', JSON.stringify(user));
+    localStorage.setItem('clinic_last_login_user', username);
+    document.getElementById('login-pass').value = '';
     startApp();
   } catch (e) {
     errBox.textContent = e.message;
@@ -38,6 +59,9 @@ function logout() {
   CURRENT_USER = null;
   document.getElementById('app').style.display = 'none';
   document.getElementById('login-screen').style.display = 'flex';
+  document.getElementById('login-pass').value = '';
+  loadLoginUsers();
+  document.getElementById('login-pass').focus();
 }
 
 function startApp() {
@@ -205,6 +229,8 @@ window.addEventListener('DOMContentLoaded', () => {
   if (saved) {
     CURRENT_USER = JSON.parse(saved);
     startApp();
+  } else {
+    loadLoginUsers().then(() => document.getElementById('login-pass').focus());
   }
   document.getElementById('login-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
 });

@@ -59,7 +59,8 @@ function initDatabase(userDataPath) {
     CREATE TABLE IF NOT EXISTS categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT UNIQUE NOT NULL,
-      parent_id INTEGER
+      parent_id INTEGER,
+      sort_order INTEGER DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS products (
@@ -273,6 +274,26 @@ function initDatabase(userDataPath) {
   const catColumns = db.prepare("PRAGMA table_info(categories)").all().map(c => c.name);
   if (!catColumns.includes('parent_id')) {
     db.exec('ALTER TABLE categories ADD COLUMN parent_id INTEGER');
+  }
+
+  // ترحيل تلقائي: عمود الترتيب اليدوي للفئات والفروع (تصعيد/تنزيل)
+  if (!catColumns.includes('sort_order')) {
+    db.exec('ALTER TABLE categories ADD COLUMN sort_order INTEGER DEFAULT 0');
+  }
+  {
+    // ترقيم الفئات التي ليس لها ترتيب بعد، مع الحفاظ على ترتيبها الحالي (أبجديًا) داخل كل مجموعة
+    const needsOrder = db.prepare('SELECT COUNT(*) c FROM categories WHERE COALESCE(sort_order,0)=0').get().c;
+    if (needsOrder > 0) {
+      const all = db.prepare('SELECT id, parent_id FROM categories ORDER BY name').all();
+      const counters = new Map();
+      const setOrder = db.prepare('UPDATE categories SET sort_order=? WHERE id=?');
+      for (const c of all) {
+        const k = c.parent_id || 0;
+        const n = (counters.get(k) || 0) + 1;
+        counters.set(k, n);
+        setOrder.run(n, c.id);
+      }
+    }
   }
 
   // ترحيل تلقائي: إضافة عمود العمر لجدول المرضى (استبدال تاريخ الميلاد بحقل العمر المباشر)
