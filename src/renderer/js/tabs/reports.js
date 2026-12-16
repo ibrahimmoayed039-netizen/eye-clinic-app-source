@@ -57,10 +57,10 @@ async function runReport() {
       <div class="stat-card"><div class="num">${summary.invoice_count}</div><div class="label">عدد الفواتير</div></div>
       <div class="stat-card"><div class="num">${summary.total_sales.toLocaleString('ar')} د.ع</div><div class="label">إجمالي المبيعات</div></div>
       <div class="stat-card"><div class="num">${summary.total_paid.toLocaleString('ar')} د.ع</div><div class="label">إجمالي المدفوع</div></div>
-      <div class="stat-card"><div class="num">${summary.total_cost.toLocaleString('ar')} د.ع</div><div class="label">إجمالي التكلفة</div></div>
-      <div class="stat-card"><div class="num" style="color:${summary.total_profit >= 0 ? '#16a34a' : '#dc2626'}"><span dir="ltr">${summary.total_profit.toLocaleString('ar')}</span> د.ع</div><div class="label">إجمالي الربح (قبل المصاريف)</div></div>
+      ${canSeeProfit() ? `<div class="stat-card"><div class="num">${summary.total_cost.toLocaleString('ar')} د.ع</div><div class="label">إجمالي التكلفة</div></div>` : ''}
+      ${canSeeProfit() ? `<div class="stat-card"><div class="num" style="color:${summary.total_profit >= 0 ? '#16a34a' : '#dc2626'}"><span dir="ltr">${summary.total_profit.toLocaleString('ar')}</span> د.ع</div><div class="label">إجمالي الربح (قبل المصاريف)</div></div>` : ''}
       <div class="stat-card"><div class="num" style="color:#b45309">${summary.total_expenses.toLocaleString('ar')} د.ع</div><div class="label">المصاريف</div></div>
-      <div class="stat-card stat-card-net"><div class="num" style="color:${summary.net_profit >= 0 ? '#16a34a' : '#dc2626'}"><span dir="ltr">${summary.net_profit.toLocaleString('ar')}</span> د.ع</div><div class="label">صافي الربح بعد المصاريف</div></div>
+      ${canSeeProfit() ? `<div class="stat-card stat-card-net"><div class="num" style="color:${summary.net_profit >= 0 ? '#16a34a' : '#dc2626'}"><span dir="ltr">${summary.net_profit.toLocaleString('ar')}</span> د.ع</div><div class="label">صافي الربح بعد المصاريف</div></div>` : ''}
     `;
   } else if (type === 'exams') {
     const rows = await API.get(`/api/exams?employee_id=${employee_id}&from=${from}&to=${to}`);
@@ -88,7 +88,7 @@ function renderReportTable(rows) {
   if (CURRENT_REPORT_TYPE === 'invoices') {
     box.innerHTML = `
       <table>
-        <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>الموظف</th><th>طريقة الدفع</th><th>الإجمالي</th><th>الربح</th><th>الحالة</th><th>إجراءات</th></tr></thead>
+        <thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>الموظف</th><th>طريقة الدفع</th><th>الإجمالي</th>${canSeeProfit() ? '<th>الربح</th>' : ''}<th>الحالة</th><th>إجراءات</th></tr></thead>
         <tbody>${rows.map(r => `
           <tr>
             <td>${r.invoice_number.replace('INV-','')}</td>
@@ -97,12 +97,14 @@ function renderReportTable(rows) {
             <td>${r.employee_name||'-'}</td>
             <td>${r.payment_method||'-'}</td>
             <td><b>${r.total.toLocaleString('ar')} د.ع</b></td>
-            <td><b style="color:${r.profit >= 0 ? '#16a34a' : '#dc2626'}"><span dir="ltr">${r.profit.toLocaleString('ar')}</span> د.ع</b></td>
+            ${canSeeProfit() ? `<td><b style="color:${r.profit >= 0 ? '#16a34a' : '#dc2626'}"><span dir="ltr">${r.profit.toLocaleString('ar')}</span> د.ع</b></td>` : ''}
             <td><span class="badge ${r.status==='مدفوعة'?'paid':(r.status==='مدفوعة جزئياً'?'partial':'unpaid')}">${r.status}</span></td>
             <td>
               <button class="btn small" onclick="reprintInvoice(${r.id})">🖨️</button>
+              <button class="btn small secondary" onclick="openEditInvoiceModal(${r.id}, runReport)">✏️ تعديل</button>
               <button class="btn small secondary" onclick="viewPaymentHistory(${r.id}, '${r.invoice_number}', ${r.total})">📜 التفاصيل</button>
               ${r.status!=='مدفوعة' ? `<button class="btn small secondary" onclick="collectPayment(${r.id}, ${r.total}, ${r.paid_amount}, runReport)">💰 تسديد</button>` : ''}
+              ${r.status!=='مدفوعة' && r.paid_amount > 0 ? `<button class="btn small secondary" onclick="writeOffRemaining(${r.id}, ${r.total - r.paid_amount}, runReport)">🏷️ خصم المتبقي</button>` : ''}
             </td>
           </tr>
         `).join('')}</tbody>
@@ -158,7 +160,7 @@ function printCurrentReport() {
         { key: 'patient_name', label: 'العميل' },
         { key: 'employee_name', label: 'الموظف' },
         { key: 'total', label: 'الإجمالي' },
-        { key: 'profit', label: 'الربح' },
+        ...(canSeeProfit() ? [{ key: 'profit', label: 'الربح' }] : []),
         { key: 'status', label: 'الحالة' },
       ], settings);
     } else {

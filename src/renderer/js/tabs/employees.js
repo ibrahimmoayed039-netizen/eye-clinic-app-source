@@ -56,10 +56,12 @@ function permissionsSummaryBadge(e) {
   if (e.role === 'مدير' || !e.permissions) {
     return `<span class="badge delivered">كل الصلاحيات</span>`;
   }
-  const count = e.permissions.length;
-  const total = allPermissionTabIds().length;
-  if (count === 0) return `<span class="badge unpaid">بلا صلاحيات</span>`;
-  return `<span class="badge pending">${count} من ${total} تبويب</span>`;
+  const tabIds = allPermissionTabIds();
+  const count = e.permissions.filter(x => tabIds.includes(x)).length;
+  const total = tabIds.length;
+  const viewOnly = e.permissions.includes('cashbox-view') && !e.permissions.includes('cashbox');
+  if (count === 0 && !viewOnly) return `<span class="badge unpaid">بلا صلاحيات</span>`;
+  return `<span class="badge pending">${count} من ${total} تبويب${viewOnly ? ' + صندوق (عرض)' : ''}</span>`;
 }
 
 async function deleteEmployee(id, name) {
@@ -158,10 +160,16 @@ function renderPermissionsGrid() {
   const working = window.__EM_WORKING_PERMISSIONS || [];
   grid.innerHTML = `
     <label class="permission-item permission-item-all">
-      <input type="checkbox" ${working.length === tabs.length ? 'checked' : ''} onchange="setAllPermissions(this.checked)">
+      <input type="checkbox" ${tabs.every(t => working.includes(t.id)) ? 'checked' : ''} onchange="setAllPermissions(this.checked)">
       <span>تحديد الكل</span>
     </label>
     ${tabs.map(t => `
+      <label class="permission-item">
+        <input type="checkbox" ${working.includes(t.id) ? 'checked' : ''} onchange="togglePermission('${t.id}', this.checked)">
+        <span>${t.label}</span>
+      </label>
+    `).join('')}
+    ${(typeof EXTRA_PERMISSIONS !== 'undefined' ? EXTRA_PERMISSIONS : []).map(t => `
       <label class="permission-item">
         <input type="checkbox" ${working.includes(t.id) ? 'checked' : ''} onchange="togglePermission('${t.id}', this.checked)">
         <span>${t.label}</span>

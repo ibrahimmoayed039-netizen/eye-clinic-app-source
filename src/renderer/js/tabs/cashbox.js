@@ -1,13 +1,16 @@
 async function renderCashboxTab(container) {
-  const [openBoxes, employees] = await Promise.all([
+  const RO = isCashboxReadOnly();
+  let [openBoxes, employees] = await Promise.all([
     API.get('/api/cashboxes?status=مفتوح'),
-    API.get('/api/employees')
+    RO ? Promise.resolve([]) : API.get('/api/employees')
   ]);
+  if (RO) openBoxes = openBoxes.filter(b => b.employee_id === CURRENT_USER.id);
   container.innerHTML = `
+    ${RO ? '<div class="card" style="background:#eff6ff;border:1px solid #bfdbfe">🔍 وضع التدقيق: يمكنك عرض صندوقك ومصاريفك فقط، دون أي تعديل.</div>' : ''}
     <div class="card">
-      <h2>💰 الصناديق المفتوحة حاليًا</h2>
+      <h2>💰 ${RO ? 'صندوقي' : 'الصناديق المفتوحة حاليًا'}</h2>
       <div id="open-boxes-list"></div>
-      <div class="toolbar" style="margin-top:14px">
+      <div class="toolbar" style="margin-top:14px;${RO ? 'display:none' : ''}">
         <select id="cb-employee">
           <option value="">-- اختر الموظف لفتح صندوق جديد --</option>
           ${employees.map(e => `<option value="${e.id}">${e.full_name}</option>`).join('')}
@@ -22,7 +25,7 @@ async function renderCashboxTab(container) {
       <div class="toolbar">
         <input type="date" id="exp-from" onchange="loadExpenses()">
         <input type="date" id="exp-to" onchange="loadExpenses()">
-        <button class="btn" onclick="openAddExpenseModal()">+ تسجيل مصروف</button>
+        ${RO ? '' : '<button class="btn" onclick="openAddExpenseModal()">+ تسجيل مصروف</button>'}
       </div>
       <div class="stat-cards" id="exp-stats"></div>
       <div id="expenses-table"></div>
@@ -49,9 +52,9 @@ function renderOpenBoxes(boxes) {
           <p class="hint">فُتح: ${(b.opening_date||'').split(' ')[0]} | افتتاحي: ${b.opening_balance.toLocaleString('ar')} د.ع</p>
           <div style="display:flex;gap:6px;margin-top:8px">
             <button class="btn small" onclick="viewCashboxDetails(${b.id})">📊 التفاصيل</button>
-            <button class="btn small secondary" onclick="addCashMovement(${b.id}, 'deposit')">+ إيداع</button>
+            ${isCashboxReadOnly() ? '' : `<button class="btn small secondary" onclick="addCashMovement(${b.id}, 'deposit')">+ إيداع</button>
             <button class="btn small secondary" onclick="addCashMovement(${b.id}, 'withdraw')">- سحب</button>
-            <button class="btn small danger" onclick="closeCashbox(${b.id})">🔒 إغلاق</button>
+            <button class="btn small danger" onclick="closeCashbox(${b.id})">🔒 إغلاق</button>`}
           </div>
         </div>
       `).join('')}
@@ -60,7 +63,8 @@ function renderOpenBoxes(boxes) {
 }
 
 async function loadClosedBoxes() {
-  const rows = await API.get('/api/cashboxes?status=مغلق');
+  let rows = await API.get('/api/cashboxes?status=مغلق');
+  if (isCashboxReadOnly()) rows = rows.filter(b => b.employee_id === CURRENT_USER.id);
   const box = document.getElementById('closed-boxes-list');
   if (!rows.length) { box.innerHTML = '<div class="empty">لا يوجد سجل بعد</div>'; return; }
   box.innerHTML = `
@@ -83,6 +87,7 @@ async function loadClosedBoxes() {
 }
 
 async function openNewCashbox() {
+  if (isCashboxReadOnly()) { showAlertModal('صلاحيتك للعرض فقط'); return; }
   const employee_id = document.getElementById('cb-employee').value;
   const opening_balance = parseFloat(document.getElementById('cb-opening').value) || 0;
   if (!employee_id) { showAlertModal('الرجاء اختيار الموظف'); return; }
@@ -95,6 +100,7 @@ async function openNewCashbox() {
 }
 
 async function addCashMovement(boxId, type) {
+  if (isCashboxReadOnly()) { showAlertModal('صلاحيتك للعرض فقط'); return; }
   const label = type === 'deposit' ? 'مبلغ الإيداع' : 'مبلغ السحب';
   const amountStr = await showPromptModal(`${label}:`, '0', { money: true });
   if (amountStr === null) return;
@@ -145,6 +151,7 @@ async function viewCashboxDetails(boxId) {
 }
 
 async function closeCashbox(boxId) {
+  if (isCashboxReadOnly()) { showAlertModal('صلاحيتك للعرض فقط'); return; }
   const box = await API.get(`/api/cashboxes/${boxId}`);
   const input = await showPromptModal(`المبلغ المتوقع بالصندوق: ${box.expected_balance.toLocaleString('ar')} د.ع<br>أدخل المبلغ الفعلي بعد العد اليدوي:`, box.expected_balance, { money: true });
   if (input === null) return;
@@ -162,7 +169,8 @@ async function closeCashbox(boxId) {
 async function loadExpenses() {
   const from = document.getElementById('exp-from')?.value || '';
   const to = document.getElementById('exp-to')?.value || '';
-  const rows = await API.get(`/api/expenses?from=${from}&to=${to}`);
+  const RO = isCashboxReadOnly();
+  const rows = await API.get(`/api/expenses?from=${from}&to=${to}${RO ? '&employee_id=' + CURRENT_USER.id : ''}`);
   const total = rows.reduce((s, e) => s + e.amount, 0);
   document.getElementById('exp-stats').innerHTML = `
     <div class="stat-card"><div class="num">${rows.length}</div><div class="label">عدد المصاريف</div></div>
@@ -172,7 +180,7 @@ async function loadExpenses() {
   const box = document.getElementById('expenses-table');
   box.innerHTML = !rows.length ? '<div class="empty">لا توجد مصاريف مسجّلة</div>' : `
     <table>
-      <thead><tr><th>التاريخ</th><th>الوصف</th><th>الفئة</th><th>المبلغ</th><th>سجّلها</th><th></th></tr></thead>
+      <thead><tr><th>التاريخ</th><th>الوصف</th><th>الفئة</th><th>المبلغ</th><th>سجّلها</th>${RO ? '' : '<th></th>'}</tr></thead>
       <tbody>
         ${rows.map(e => `
           <tr>
@@ -181,7 +189,7 @@ async function loadExpenses() {
             <td>${e.category || '-'}</td>
             <td>${e.amount.toLocaleString('ar')} د.ع</td>
             <td>${e.employee_name || '-'}</td>
-            <td><button class="btn small danger" onclick="deleteExpense(${e.id})">حذف</button></td>
+            ${RO ? '' : `<td><button class="btn small danger" onclick="deleteExpense(${e.id})">حذف</button></td>`}
           </tr>
         `).join('')}
       </tbody>
@@ -190,6 +198,7 @@ async function loadExpenses() {
 }
 
 async function openAddExpenseModal() {
+  if (isCashboxReadOnly()) { showAlertModal('صلاحيتك للعرض فقط'); return; }
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.innerHTML = `
@@ -216,6 +225,7 @@ async function openAddExpenseModal() {
 }
 
 async function saveExpense() {
+  if (isCashboxReadOnly()) { showAlertModal('صلاحيتك للعرض فقط'); return; }
   const data = {
     description: document.getElementById('ex-desc').value.trim(),
     amount: unformatNumber(document.getElementById('ex-amount').value),
@@ -235,6 +245,7 @@ async function saveExpense() {
 }
 
 async function deleteExpense(id) {
+  if (isCashboxReadOnly()) { showAlertModal('صلاحيتك للعرض فقط'); return; }
   if (!(await showConfirmModal('حذف هذا المصروف؟'))) return;
   try {
     await API.del(`/api/expenses/${id}`);

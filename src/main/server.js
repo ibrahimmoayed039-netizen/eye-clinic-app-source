@@ -293,6 +293,67 @@ function startServer(port, onReady) {
       res.status(500).json({ error: 'حدث خطأ أثناء حفظ الفاتورة: ' + err.message });
     }
   });
+  // تعديل فاتورة موجودة (البنود، الخصم، طريقة الدفع، الملاحظات) مع تصحيح المخزون تلقائيًا
+  app.put('/api/invoices/:id', (req, res) => {
+    try {
+      const db = getDb();
+      const invoice = db.prepare('SELECT * FROM invoices WHERE id=?').get(req.params.id);
+      if (!invoice) return res.status(404).json({ error: 'الفاتورة غير موجودة' });
+      const b = req.body;
+      if (!Array.isArray(b.items) || b.items.length === 0) {
+        return res.status(400).json({ error: 'يجب أن تحتوي الفاتورة على عنصر واحد على الأقل' });
+      }
+      for (const it of b.items) {
+        if (!it.description || !String(it.description).trim()) return res.status(400).json({ error: 'يوجد عنصر بدون اسم/وصف في الفاتورة' });
+        if (!(Number(it.qty) > 0)) return res.status(400).json({ error: `الكمية غير صحيحة للعنصر: ${it.description}` });
+        if (Number(it.unit_price) < 0 || isNaN(Number(it.unit_price))) return res.status(400).json({ error: `السعر غير صحيح للعنصر: ${it.description}` });
+      }
+      const subtotal = b.items.reduce((s, it) => s + (Number(it.qty) * Number(it.unit_price)), 0);
+      const discount = Math.max(0, Number(b.discount) || 0);
+      const total = Math.max(0, subtotal - discount);
+      if (total < invoice.paid_amount) {
+        return res.status(400).json({ error: `الإجمالي الجديد (${total}) أقل من المبلغ المدفوع فعلًا (${invoice.paid_amount}). لا يمكن حفظ التعديل.` });
+      }
+      const status = invoice.paid_amount >= total ? 'مدفوعة' : (invoice.paid_amount > 0 ? 'مدفوعة جزئياً' : 'غير مدفوعة');
+      const oldItems = db.prepare('SELECT * FROM invoice_items WHERE invoice_id=?').all(invoice.id);
+      const oldCostByProduct = new Map();
+      oldItems.forEach(o => { if (o.product_id && !oldCostByProduct.has(o.product_id)) oldCostByProduct.set(o.product_id, o.unit_cost); });
+      const getProductCost = db.prepare('SELECT cost FROM products WHERE id=?');
+      const returnStock = db.prepare('UPDATE products SET stock_qty = stock_qty + ? WHERE id=?');
+      const takeStock = db.prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id=?');
+      const insertItem = db.prepare('INSERT INTO invoice_items (invoice_id, product_id, description, qty, unit_price, unit_cost, total) VALUES (?,?,?,?,?,?,?)');
+      db.transaction(() => {
+        oldItems.forEach(o => { if (o.product_id) returnStock.run(o.qty, o.product_id); });
+        db.prepare('DELETE FROM invoice_items WHERE invoice_id=?').run(invoice.id);
+        for (const it of b.items) {
+          // نحافظ على تكلفة البيع الأصلية للمنتج إن كان موجودًا في الفاتورة سابقًا، حتى لا تتغير الأرباح القديمة
+          const unitCost = it.product_id
+            ? (oldCostByProduct.has(it.product_id) ? oldCostByProduct.get(it.product_id) : (Number((getProductCost.get(it.product_id) || {}).cost) || 0))
+            : 0;
+          insertItem.run(invoice.id, it.product_id || null, String(it.description).trim(), Number(it.qty), Number(it.unit_price), unitCost, Number(it.qty) * Number(it.unit_price));
+          if (it.product_id) takeStock.run(Number(it.qty), it.product_id);
+        }
+        db.prepare(`UPDATE invoices SET subtotal=?, discount=?, total=?, status=?, payment_method=?, notes=?, written_off=?, edited_at=datetime('now') WHERE id=?`)
+          .run(subtotal, discount, total, status, b.payment_method || invoice.payment_method, b.notes != null ? b.notes : invoice.notes, Math.min(invoice.written_off || 0, discount), invoice.id);
+      })();
+      broadcast('invoices'); broadcast('products');
+      res.json({ ok: true, total, status, remaining: total - invoice.paid_amount });
+    } catch (err) {
+      res.status(500).json({ error: 'حدث خطأ أثناء تعديل الفاتورة: ' + err.message });
+    }
+  });
+  // خصم المتبقي بعد تسديد جزء من الفاتورة: يُخفَّض الإجمالي بمقدار المتبقي وتُغلق الفاتورة كمدفوعة
+  app.post('/api/invoices/:id/write-off', (req, res) => {
+    const invoice = getDb().prepare('SELECT * FROM invoices WHERE id=?').get(req.params.id);
+    if (!invoice) return res.status(404).json({ error: 'الفاتورة غير موجودة' });
+    const remaining = invoice.total - invoice.paid_amount;
+    if (!(remaining > 0)) return res.status(400).json({ error: 'لا يوجد متبقٍ على هذه الفاتورة' });
+    if (!(invoice.paid_amount > 0)) return res.status(400).json({ error: 'لم يُسدَّد أي مبلغ من هذه الفاتورة بعد. استخدم "تعديل" لتغيير الخصم.' });
+    getDb().prepare(`UPDATE invoices SET discount = discount + ?, total = ?, written_off = COALESCE(written_off,0) + ?, status='مدفوعة', edited_at=datetime('now') WHERE id=?`)
+      .run(remaining, invoice.paid_amount, remaining, invoice.id);
+    broadcast('invoices');
+    res.json({ ok: true, written_off: remaining, total: invoice.paid_amount, status: 'مدفوعة' });
+  });
   app.delete('/api/invoices/:id', (req, res) => {
     getDb().prepare('DELETE FROM invoice_items WHERE invoice_id=?').run(req.params.id);
     getDb().prepare('DELETE FROM invoices WHERE id=?').run(req.params.id);

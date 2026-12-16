@@ -370,13 +370,142 @@ async function collectPayment(invoiceId, total, paidAmount, refreshFn) {
     const res = await API.post(`/api/invoices/${invoiceId}/pay`, { amount, employee_id: CURRENT_USER.id });
     showAlertModal(`✅ تم تسجيل التسديد بنجاح.\nالحالة الآن: ${res.status}${res.remaining > 0 ? `\nالمتبقي: ${res.remaining.toLocaleString('ar')} د.ع` : ''}`);
     if (typeof refreshFn === 'function') refreshFn();
+    // تسديد جزئي: نعرض خيار خصم المتبقي مباشرة
+    if (res.remaining > 0) {
+      setTimeout(() => writeOffRemaining(invoiceId, res.remaining, refreshFn), 300);
+    }
   } catch (err) {
     showAlertModal('تعذر تسجيل التسديد: ' + err.message);
   }
 }
 
+// خصم المتبقي على الفاتورة بعد تسديد جزء منها
+async function writeOffRemaining(invoiceId, remaining, refreshFn) {
+  if (!(await showConfirmModal(`هل تريد خصم المتبقي (${remaining.toLocaleString('ar')} د.ع) من الفاتورة؟\nسيصبح إجمالي الفاتورة مساويًا لما سُدِّد، وتُعتبر مدفوعة بالكامل.`))) return;
+  try {
+    await API.post(`/api/invoices/${invoiceId}/write-off`, { employee_id: CURRENT_USER.id });
+    showAlertModal(`✅ تم خصم المتبقي (${remaining.toLocaleString('ar')} د.ع) وإغلاق الفاتورة كمدفوعة.`);
+    if (typeof refreshFn === 'function') refreshFn();
+  } catch (err) {
+    showAlertModal('تعذر خصم المتبقي: ' + err.message);
+  }
+}
+
+// ================== تعديل فاتورة ==================
+let EDIT_INV = null; // { id, items, discount, payment_method, notes, paid_amount, products }
+
+function escAttr(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+
+async function openEditInvoiceModal(invoiceId, refreshFn) {
+  let inv, products;
+  try {
+    [inv, products] = await Promise.all([API.get(`/api/invoices/${invoiceId}`), API.get('/api/products')]);
+  } catch (err) { showAlertModal('تعذر تحميل الفاتورة: ' + err.message); return; }
+  EDIT_INV = {
+    id: inv.id, number: inv.invoice_number, paid_amount: inv.paid_amount, refreshFn,
+    items: inv.items.map(i => ({ product_id: i.product_id, description: i.description, qty: i.qty, unit_price: i.unit_price })),
+    discount: inv.discount || 0, payment_method: inv.payment_method || 'نقدي', notes: inv.notes || '', products,
+  };
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal" style="width:720px;max-height:90vh;overflow:auto">
+      <h3>✏️ تعديل الفاتورة ${EDIT_INV.number.replace('INV-','')}</h3>
+      <p class="hint">المدفوع حتى الآن: <b>${inv.paid_amount.toLocaleString('ar')}</b> د.ع — لا يمكن أن يقل الإجمالي الجديد عن هذا المبلغ. سيُصحَّح المخزون تلقائيًا.</p>
+      <div id="ei-items"></div>
+      <div class="toolbar" style="margin:10px 0">
+        <select id="ei-product"><option value="">-- إضافة منتج --</option>${products.map(p => `<option value="${p.id}">${escAttr(p.name)}</option>`).join('')}</select>
+        <button class="btn small" onclick="editInvAddProduct()">+ إضافة</button>
+        <button class="btn small secondary" onclick="editInvAddCustom()">+ بند يدوي</button>
+      </div>
+      <div class="grid-2">
+        <div class="form-group"><label>الخصم (د.ع)</label><input id="ei-discount" inputmode="decimal" value="${fmtNum(EDIT_INV.discount)}" oninput="formatNumberInput(this);editInvRecalc()"></div>
+        <div class="form-group"><label>طريقة الدفع</label>
+          <select id="ei-payment">${['نقدي','بطاقة','تحويل'].concat(['نقدي','بطاقة','تحويل'].includes(EDIT_INV.payment_method) ? [] : [EDIT_INV.payment_method]).map(m => `<option ${m===EDIT_INV.payment_method?'selected':''}>${escAttr(m)}</option>`).join('')}</select>
+        </div>
+      </div>
+      <div class="form-group"><label>ملاحظات</label><textarea id="ei-notes" rows="2">${escAttr(EDIT_INV.notes)}</textarea></div>
+      <div id="ei-totals" style="margin:8px 0;font-size:14px"></div>
+      <div class="modal-actions">
+        <button class="btn secondary" onclick="this.closest('.modal-overlay').remove()">إلغاء</button>
+        <button class="btn" onclick="saveEditedInvoice()">💾 حفظ التعديل</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  editInvRender();
+}
+
+function editInvRender() {
+  const box = document.getElementById('ei-items');
+  if (!box) return;
+  box.innerHTML = `
+    <table style="width:100%;table-layout:fixed">
+      <thead><tr><th>الصنف</th><th style="width:80px">الكمية</th><th style="width:130px">سعر الوحدة</th><th style="width:100px">الإجمالي</th><th style="width:56px"></th></tr></thead>
+      <tbody>
+        ${EDIT_INV.items.map((it, i) => `
+          <tr>
+            <td><input style="width:100%;min-width:0;box-sizing:border-box;padding:6px 8px" value="${escAttr(it.description)}" onchange="EDIT_INV.items[${i}].description=this.value"></td>
+            <td><input style="width:100%;min-width:0;box-sizing:border-box;padding:6px 8px" type="number" min="0" step="any" value="${it.qty}" onchange="EDIT_INV.items[${i}].qty=parseFloat(this.value)||0;editInvRender()"></td>
+            <td><input style="width:100%;min-width:0;box-sizing:border-box;padding:6px 8px" inputmode="decimal" value="${fmtNum(it.unit_price)}" oninput="formatNumberInput(this)" onchange="EDIT_INV.items[${i}].unit_price=unformatNumber(this.value);editInvRender()"></td>
+            <td>${(it.qty * it.unit_price).toLocaleString('ar')}</td>
+            <td><button class="btn small danger" onclick="EDIT_INV.items.splice(${i},1);editInvRender()">🗑️</button></td>
+          </tr>`).join('') || '<tr><td colspan="5" class="empty">لا توجد بنود</td></tr>'}
+      </tbody>
+    </table>`;
+  editInvRecalc();
+}
+
+function editInvRecalc() {
+  const el = document.getElementById('ei-totals');
+  if (!el) return;
+  const subtotal = EDIT_INV.items.reduce((s, it) => s + it.qty * it.unit_price, 0);
+  const discount = unformatNumber(document.getElementById('ei-discount')?.value || '0');
+  const total = Math.max(0, subtotal - discount);
+  const remaining = total - EDIT_INV.paid_amount;
+  el.innerHTML = `الإجمالي الفرعي: <b>${subtotal.toLocaleString('ar')}</b> | الإجمالي بعد الخصم: <b>${total.toLocaleString('ar')}</b> د.ع | ` +
+    (remaining >= 0 ? `المتبقي: <b>${remaining.toLocaleString('ar')}</b> د.ع` : `<span style="color:#dc2626">⚠️ أقل من المدفوع بمقدار ${(-remaining).toLocaleString('ar')} د.ع</span>`);
+}
+
+function editInvAddProduct() {
+  const sel = document.getElementById('ei-product');
+  const p = EDIT_INV.products.find(x => String(x.id) === sel.value);
+  if (!p) return;
+  const existing = EDIT_INV.items.find(i => i.product_id === p.id);
+  if (existing) existing.qty += 1;
+  else EDIT_INV.items.push({ product_id: p.id, description: p.name, qty: 1, unit_price: p.price });
+  sel.value = '';
+  editInvRender();
+}
+
+async function editInvAddCustom() {
+  const name = await showPromptModal('اسم البند:', '');
+  if (!name) return;
+  const priceStr = await showPromptModal('السعر:', '0', { money: true });
+  if (priceStr === null) return;
+  EDIT_INV.items.push({ product_id: null, description: name, qty: 1, unit_price: parseFloat(priceStr) || 0 });
+  editInvRender();
+}
+
+async function saveEditedInvoice() {
+  const payload = {
+    items: EDIT_INV.items,
+    discount: unformatNumber(document.getElementById('ei-discount').value),
+    payment_method: document.getElementById('ei-payment').value,
+    notes: document.getElementById('ei-notes').value,
+  };
+  try {
+    const res = await API.put(`/api/invoices/${EDIT_INV.id}`, payload);
+    closeTopModal();
+    showAlertModal(`✅ تم حفظ التعديل.\nالإجمالي الجديد: ${res.total.toLocaleString('ar')} د.ع | الحالة: ${res.status}${res.remaining > 0 ? `\nالمتبقي: ${res.remaining.toLocaleString('ar')} د.ع` : ''}`);
+    if (typeof EDIT_INV.refreshFn === 'function') EDIT_INV.refreshFn();
+  } catch (err) {
+    showAlertModal('تعذر حفظ التعديل: ' + err.message);
+  }
+}
+
 async function viewPaymentHistory(invoiceId, invoiceNumber, total) {
   const payments = await API.get(`/api/invoices/${invoiceId}/payments`);
+  const invMeta = await API.get(`/api/invoices/${invoiceId}`).catch(() => ({}));
   const totalPaid = payments.reduce((s, p) => s + p.amount, 0);
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
@@ -391,6 +520,7 @@ async function viewPaymentHistory(invoiceId, invoiceNumber, total) {
           </tbody>
         </table>
         <p style="margin-top:12px;font-size:14px"><b>إجمالي المسدَّد عبر كل الدفعات:</b> ${totalPaid.toLocaleString('ar')} د.ع من أصل ${total.toLocaleString('ar')} د.ع</p>
+        ${invMeta.written_off > 0 ? `<p style="margin-top:6px;font-size:13px;color:#b45309">🏷️ تم خصم المتبقي: <b>${Number(invMeta.written_off).toLocaleString('ar')}</b> د.ع</p>` : ''}
       `}
       <div class="modal-actions">
         <button class="btn secondary" onclick="this.closest('.modal-overlay').remove()">إغلاق</button>

@@ -308,6 +308,15 @@ function initDatabase(userDataPath) {
     db.exec('ALTER TABLE employees ADD COLUMN permissions TEXT');
   }
 
+  // ترحيل تلقائي: عمود المبلغ المخصوم من المتبقي + وقت آخر تعديل للفاتورة
+  const invoiceColumns = db.prepare("PRAGMA table_info(invoices)").all().map(c => c.name);
+  if (!invoiceColumns.includes('written_off')) {
+    db.exec('ALTER TABLE invoices ADD COLUMN written_off REAL DEFAULT 0');
+  }
+  if (!invoiceColumns.includes('edited_at')) {
+    db.exec('ALTER TABLE invoices ADD COLUMN edited_at TEXT');
+  }
+
   const adminExists = db.prepare('SELECT COUNT(*) c FROM employees').get();
   if (adminExists.c === 0) {
     db.prepare(`INSERT INTO employees (full_name, username, password, role, permissions) VALUES (?, ?, ?, ?, ?)`)

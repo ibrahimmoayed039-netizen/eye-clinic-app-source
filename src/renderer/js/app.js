@@ -203,7 +203,26 @@ function buildTabs() {
 function getAllowedTabs() {
   if (!CURRENT_USER) return [];
   if (CURRENT_USER.role === 'مدير' || !CURRENT_USER.permissions) return TABS;
-  return TABS.filter(t => CURRENT_USER.permissions.includes(t.id));
+  const perms = CURRENT_USER.permissions;
+  // صلاحية "الصندوق (عرض فقط)" تُظهر تبويب الصندوق بوضع القراءة
+  return TABS.filter(t => perms.includes(t.id) || (t.id === 'cashbox' && perms.includes('cashbox-view')));
+}
+
+// الأرباح والتكاليف تظهر للمدير فقط
+function canSeeProfit() {
+  return !!CURRENT_USER && CURRENT_USER.role === 'مدير';
+}
+
+// صلاحيات إضافية ليست تبويبات: تظهر في نافذة الموظف بجانب التبويبات
+const EXTRA_PERMISSIONS = [
+  { id: 'cashbox-view', label: '💰 الصندوق (عرض للتدقيق فقط — صندوقه ومصاريفه)' },
+];
+
+// هل المستخدم الحالي يرى الصندوق بوضع القراءة فقط؟ (لا تعديل ولا فتح/إغلاق ولا إيداع/سحب)
+function isCashboxReadOnly() {
+  if (!CURRENT_USER || CURRENT_USER.role === 'مدير' || !CURRENT_USER.permissions) return false;
+  const p = CURRENT_USER.permissions;
+  return !p.includes('cashbox') && p.includes('cashbox-view');
 }
 
 function switchTab(id) {
