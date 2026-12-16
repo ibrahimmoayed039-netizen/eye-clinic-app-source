@@ -12,6 +12,7 @@ async function renderProductsTab(container) {
           ${categoryOptionsHtml(ALL_CATEGORIES_CACHE, '')}
         </select>
         <button class="btn secondary" onclick="openCategoryManager()">🏷️ إدارة الفئات</button>
+        <button class="btn secondary" onclick="openBulkMoveModal()">↔️ نقل جماعي بين الفئات</button>
         <button class="btn" onclick="openProductModal()">+ إضافة منتج</button>
       </div>
       <div id="products-table"></div>
@@ -27,7 +28,7 @@ async function loadProducts() {
   const cat = document.getElementById('pr-category-filter')?.value || '';
   let filtered = rows;
   if (search) filtered = filtered.filter(p => p.name.toLowerCase().includes(search) || (p.barcode || '').includes(search));
-  if (cat) filtered = filtered.filter(p => p.category === cat);
+  if (cat) filtered = filtered.filter(p => p.category_id === Number(cat));
 
   const box = document.getElementById('products-table');
   if (!filtered.length) { box.innerHTML = '<div class="empty">لا توجد منتجات بعد</div>'; return; }
@@ -39,7 +40,7 @@ async function loadProducts() {
           <tr>
             <td>${p.id}</td>
             <td>${p.name}</td>
-            <td>${p.category || '-'}</td>
+            <td>${categoryPathLabel(p)}</td>
             <td>${p.barcode || '-'}</td>
             <td>${p.price.toFixed(2)}</td>
             <td>${p.cost.toFixed(2)}</td>
@@ -135,7 +136,7 @@ async function renderCategoryList() {
           </div>
         </div>
         ${mainOpen ? children.map((c, ci) => {
-          const items = products.filter(p => p.category === c.name);
+          const items = products.filter(p => p.category_id === c.id);
           const branchOpen = CAT_EXPANDED_BRANCH.has(c.id);
           return `
           <div class="cat-row cat-branch" onclick="toggleCatBranch(${c.id})">
@@ -194,14 +195,22 @@ async function deleteCategory(id, childrenCount) {
   }
 }
 
-function categoryOptionsHtml(cats, selectedName) {
+function categoryOptionsHtml(cats, selectedId) {
   const mains = cats.filter(c => !c.parent_id);
   return mains.map(m => {
     const children = cats.filter(c => c.parent_id === m.id);
-    const own = `<option value="${m.name}" ${selectedName === m.name ? 'selected' : ''}>${m.name}</option>`;
-    const branches = children.map(c => `<option value="${c.name}" ${selectedName === c.name ? 'selected' : ''}>&nbsp;&nbsp;└ ${c.name}</option>`).join('');
+    const own = `<option value="${m.id}" ${Number(selectedId) === m.id ? 'selected' : ''}>${m.name}</option>`;
+    const branches = children.map(c => `<option value="${c.id}" ${Number(selectedId) === c.id ? 'selected' : ''}>&nbsp;&nbsp;└ ${c.name}</option>`).join('');
     return own + branches;
   }).join('');
+}
+
+// اسم الفئة بالشكل «الرئيسية › الفرع» لتمييز الفروع المتشابهة بين الفئات
+function categoryPathLabel(p) {
+  const c = ALL_CATEGORIES_CACHE.find(x => x.id === p.category_id);
+  if (!c) return p.category || '-';
+  const parent = c.parent_id ? ALL_CATEGORIES_CACHE.find(x => x.id === c.parent_id) : null;
+  return parent ? `${parent.name} › ${c.name}` : c.name;
 }
 
 async function addCategoryInline() {
@@ -211,13 +220,13 @@ async function addCategoryInline() {
     ALL_CATEGORIES_CACHE.push(cat);
     const select = document.getElementById('pf-category');
     const opt = document.createElement('option');
-    opt.value = cat.name; opt.textContent = cat.name; opt.selected = true;
+    opt.value = cat.id; opt.textContent = cat.name; opt.selected = true;
     select.appendChild(opt);
   }).catch(err => showAlertModal('تعذر إضافة الفئة: ' + err.message));
 }
 
 async function openProductModal(id) {
-  let p = { name: '', category: '', barcode: '', price: 0, cost: 0, stock_qty: 0 };
+  let p = { name: '', category_id: null, barcode: '', price: 0, cost: 0, stock_qty: 0 };
   if (id) p = ALL_PRODUCTS_CACHE.find(x => x.id === id) || p;
   const cats = ALL_CATEGORIES_CACHE.length ? ALL_CATEGORIES_CACHE : await API.get('/api/categories');
 
@@ -232,7 +241,7 @@ async function openProductModal(id) {
           <div style="display:flex;gap:6px">
             <select id="pf-category" style="flex:1">
               <option value="">بدون فئة</option>
-              ${categoryOptionsHtml(cats, p.category)}
+              ${categoryOptionsHtml(cats, p.category_id)}
             </select>
             <button type="button" class="btn small secondary" onclick="addCategoryInline()">+</button>
           </div>
@@ -254,7 +263,7 @@ async function openProductModal(id) {
 async function saveProduct(id) {
   const data = {
     name: document.getElementById('pf-name').value.trim(),
-    category: document.getElementById('pf-category').value,
+    category_id: Number(document.getElementById('pf-category').value) || null,
     barcode: document.getElementById('pf-barcode').value.trim(),
     stock_qty: parseInt(document.getElementById('pf-stock').value) || 0,
     price: unformatNumber(document.getElementById('pf-price').value),
@@ -269,5 +278,44 @@ async function saveProduct(id) {
     loadProducts();
   } catch (err) {
     showAlertModal('تعذر حفظ المنتج: ' + err.message);
+  }
+}
+
+
+// نقل جماعي: يفصل المنتجات المتداخلة بين فئتين رئيسيتين (ينشئ الفروع بنفس الأسماء تلقائيًا في الفئة الهدف)
+function openBulkMoveModal() {
+  const mains = ALL_CATEGORIES_CACHE.filter(c => !c.parent_id);
+  const opts = mains.map(m => `<option value="${m.id}">${m.name}</option>`).join('');
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal" style="width:460px">
+      <h3>↔️ نقل جماعي بين الفئات</h3>
+      <div class="form-group"><label>من الفئة الرئيسية</label><select id="bm-from">${opts}</select></div>
+      <div class="form-group"><label>إلى الفئة الرئيسية</label><select id="bm-to">${opts}</select></div>
+      <div class="form-group"><label>سعر البيع (اختياري — انقل المنتجات بهذا السعر فقط)</label>
+        <input id="bm-price" inputmode="decimal" oninput="formatNumberInput(this)" placeholder="مثال: 6,000"></div>
+      <div class="modal-actions">
+        <button class="btn secondary" onclick="this.closest('.modal-overlay').remove()">إلغاء</button>
+        <button class="btn" onclick="submitBulkMove()">نقل</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+
+async function submitBulkMove() {
+  const from = Number(document.getElementById('bm-from').value);
+  const to = Number(document.getElementById('bm-to').value);
+  const priceTxt = document.getElementById('bm-price').value.trim();
+  if (!from || !to || from === to) { showAlertModal('اختر فئتين رئيسيتين مختلفتين'); return; }
+  if (!(await showConfirmModal('سيتم نقل المنتجات المطابقة إلى الفئة الهدف. متابعة؟'))) return;
+  try {
+    const r = await API.post('/api/products/bulk-move', { from_main_id: from, to_main_id: to, price: priceTxt ? unformatNumber(priceTxt) : null });
+    closeTopModal();
+    ALL_CATEGORIES_CACHE = await API.get('/api/categories');
+    loadProducts();
+    showAlertModal(`تم نقل ${r.moved} منتج`);
+  } catch (err) {
+    showAlertModal('تعذر النقل: ' + err.message);
   }
 }

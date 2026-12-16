@@ -58,7 +58,7 @@ function initDatabase(userDataPath) {
 
     CREATE TABLE IF NOT EXISTS categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
       parent_id INTEGER,
       sort_order INTEGER DEFAULT 0
     );
@@ -294,6 +294,32 @@ function initDatabase(userDataPath) {
         setOrder.run(n, c.id);
       }
     }
+  }
+
+  // ترحيل تلقائي (إصلاح تداخل الأصناف): كان اسم الفئة UNIQUE عالميًا فلا يمكن تكرار اسم الفرع (مثل CYL -0.50)
+  // تحت أكثر من فئة رئيسية، وكانت المنتجات تُربط بالاسم فقط فيحدث تداخل. الآن: التفرد (الأب + الاسم) والربط بالمعرّف.
+  {
+    const catSql = (db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='categories'").get() || {}).sql || '';
+    if (/name\s+TEXT\s+UNIQUE/i.test(catSql)) {
+      db.exec(`
+        CREATE TABLE categories_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          parent_id INTEGER,
+          sort_order INTEGER DEFAULT 0
+        );
+        INSERT INTO categories_new (id, name, parent_id, sort_order) SELECT id, name, parent_id, sort_order FROM categories;
+        DROP TABLE categories;
+        ALTER TABLE categories_new RENAME TO categories;
+      `);
+    }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_parent_name ON categories(COALESCE(parent_id,0), name)');
+
+    const prodCols = db.prepare("PRAGMA table_info(products)").all().map(c => c.name);
+    if (!prodCols.includes('category_id')) db.exec('ALTER TABLE products ADD COLUMN category_id INTEGER');
+    // تعبئة المعرّف للمنتجات القديمة (الأسماء كانت فريدة سابقًا فالمطابقة دقيقة)
+    db.exec(`UPDATE products SET category_id = (SELECT c.id FROM categories c WHERE c.name = products.category ORDER BY c.id LIMIT 1)
+             WHERE category_id IS NULL AND COALESCE(category,'') <> ''`);
   }
 
   // ترحيل تلقائي: إضافة عمود العمر لجدول المرضى (استبدال تاريخ الميلاد بحقل العمر المباشر)

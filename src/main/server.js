@@ -167,7 +167,7 @@ function startServer(port, onReady) {
       broadcast('categories');
       res.json({ id: info.lastInsertRowid, name: name.trim(), parent_id: parentId, sort_order: sortOrder });
     } catch (err) {
-      const existing = getDb().prepare('SELECT * FROM categories WHERE name=?').get(name.trim());
+      const existing = getDb().prepare('SELECT * FROM categories WHERE name=? AND COALESCE(parent_id,0)=?').get(name.trim(), parentId || 0);
       if (existing) return res.json(existing);
       res.status(500).json({ error: err.message });
     }
@@ -195,6 +195,8 @@ function startServer(port, onReady) {
   app.delete('/api/categories/:id', (req, res) => {
     const db = getDb();
     // حذف الفروع التابعة لهذه الفئة أولًا (مستوى واحد فقط من الفروع)
+    db.prepare("UPDATE products SET category_id=NULL, category='' WHERE category_id IN (SELECT id FROM categories WHERE parent_id=?)").run(req.params.id);
+    db.prepare("UPDATE products SET category_id=NULL, category='' WHERE category_id=?").run(req.params.id);
     db.prepare('DELETE FROM categories WHERE parent_id=?').run(req.params.id);
     db.prepare('DELETE FROM categories WHERE id=?').run(req.params.id);
     broadcast('categories'); res.json({ ok: true });
@@ -205,20 +207,54 @@ function startServer(port, onReady) {
     res.json(getDb().prepare('SELECT * FROM products ORDER BY id DESC').all());
   });
   app.post('/api/products', (req, res) => {
-    const { name, category, barcode, price, cost, stock_qty } = req.body;
+    const { name, category_id, barcode, price, cost, stock_qty } = req.body;
     if (!name || !String(name).trim()) return res.status(400).json({ error: 'اسم المنتج مطلوب' });
     if (Number(price) < 0 || Number(cost) < 0 || Number(stock_qty) < 0) return res.status(400).json({ error: 'لا يمكن أن يكون السعر أو التكلفة أو الكمية بقيمة سالبة' });
-    const info = getDb().prepare('INSERT INTO products (name, category, barcode, price, cost, stock_qty) VALUES (?,?,?,?,?,?)')
-      .run(name.trim(), category, barcode, price || 0, cost || 0, stock_qty || 0);
+    const catRow = category_id ? getDb().prepare('SELECT id, name FROM categories WHERE id=?').get(category_id) : null;
+    const info = getDb().prepare('INSERT INTO products (name, category, category_id, barcode, price, cost, stock_qty) VALUES (?,?,?,?,?,?,?)')
+      .run(name.trim(), catRow ? catRow.name : '', catRow ? catRow.id : null, barcode, price || 0, cost || 0, stock_qty || 0);
     broadcast('products'); res.json({ id: info.lastInsertRowid });
   });
   app.put('/api/products/:id', (req, res) => {
-    const { name, category, barcode, price, cost, stock_qty } = req.body;
+    const { name, category_id, barcode, price, cost, stock_qty } = req.body;
     if (!name || !String(name).trim()) return res.status(400).json({ error: 'اسم المنتج مطلوب' });
     if (Number(price) < 0 || Number(cost) < 0 || Number(stock_qty) < 0) return res.status(400).json({ error: 'لا يمكن أن يكون السعر أو التكلفة أو الكمية بقيمة سالبة' });
-    getDb().prepare('UPDATE products SET name=?, category=?, barcode=?, price=?, cost=?, stock_qty=? WHERE id=?')
-      .run(name.trim(), category, barcode, price, cost, stock_qty, req.params.id);
+    const catRow = category_id ? getDb().prepare('SELECT id, name FROM categories WHERE id=?').get(category_id) : null;
+    getDb().prepare('UPDATE products SET name=?, category=?, category_id=?, barcode=?, price=?, cost=?, stock_qty=? WHERE id=?')
+      .run(name.trim(), catRow ? catRow.name : '', catRow ? catRow.id : null, barcode, price, cost, stock_qty, req.params.id);
     broadcast('products'); res.json({ ok: true });
+  });
+  // نقل جماعي لمنتجات فئة رئيسية إلى فئة رئيسية أخرى (مع إنشاء الفروع بنفس الأسماء تلقائيًا)
+  // يُستخدم لفصل المنتجات التي تداخلت سابقًا؛ يمكن تحديد سعر البيع لنقل المنتجات ذات السعر المحدد فقط.
+  app.post('/api/products/bulk-move', (req, res) => {
+    const db = getDb();
+    const fromId = Number(req.body.from_main_id), toId = Number(req.body.to_main_id);
+    const price = req.body.price === '' || req.body.price == null ? null : Number(req.body.price);
+    if (!fromId || !toId || fromId === toId) return res.status(400).json({ error: 'اختر فئتين رئيسيتين مختلفتين' });
+    const from = db.prepare('SELECT * FROM categories WHERE id=? AND parent_id IS NULL').get(fromId);
+    const to = db.prepare('SELECT * FROM categories WHERE id=? AND parent_id IS NULL').get(toId);
+    if (!from || !to) return res.status(404).json({ error: 'الفئة غير موجودة' });
+    const moved = db.transaction(() => {
+      const branches = db.prepare('SELECT * FROM categories WHERE parent_id=?').all(fromId);
+      let count = 0;
+      for (const b of branches) {
+        let target = db.prepare('SELECT * FROM categories WHERE parent_id=? AND name=?').get(toId, b.name);
+        const rows = db.prepare('SELECT id FROM products WHERE category_id=?' + (price != null ? ' AND price=?' : ''))
+          .all(...(price != null ? [b.id, price] : [b.id]));
+        if (!rows.length) continue;
+        if (!target) {
+          const m = db.prepare('SELECT COALESCE(MAX(sort_order),0) m FROM categories WHERE parent_id=?').get(toId).m;
+          const info = db.prepare('INSERT INTO categories (name, parent_id, sort_order) VALUES (?,?,?)').run(b.name, toId, m + 1);
+          target = { id: info.lastInsertRowid, name: b.name };
+        }
+        const upd = db.prepare('UPDATE products SET category_id=?, category=? WHERE id=?');
+        rows.forEach(r => upd.run(target.id, target.name, r.id));
+        count += rows.length;
+      }
+      return count;
+    })();
+    broadcast('products'); broadcast('categories');
+    res.json({ moved });
   });
   app.delete('/api/products/:id', (req, res) => {
     try {
