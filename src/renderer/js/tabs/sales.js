@@ -171,13 +171,33 @@ function loadProductGrid() {
   }
   const box = document.getElementById('product-grid');
   if (!filtered.length) { box.innerHTML = '<div class="empty" style="grid-column:1/-1">لا توجد منتجات مطابقة</div>'; return; }
-  box.innerHTML = filtered.map(p => `
+  // تجميع الأصناف تحت عنوان (الفئة ← الفرع) حتى لا تختلط الأسماء المتشابهة
+  const byId = new Map(SALES_CATEGORIES_CACHE.map(c => [c.id, c]));
+  const groups = new Map();
+  filtered.forEach(p => {
+    const key = byId.has(p.category_id) ? p.category_id : 0;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  });
+  const info = id => {
+    const c = byId.get(id);
+    if (!c) return { label: 'بدون فئة', order: [Infinity, 0, 0, 0] };
+    const main = byId.get(c.parent_id);
+    return main
+      ? { label: `${main.name} ← ${c.name}`, order: [main.sort_order || 0, main.id, c.sort_order || 0, c.id] }
+      : { label: c.name, order: [c.sort_order || 0, c.id, 0, 0] };
+  };
+  const compare = (a, b) => { for (let i = 0; i < 4; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
+  const sorted = [...groups].map(([id, items]) => ({ ...info(id), items })).sort((a, b) => compare(a.order, b.order));
+
+  box.innerHTML = sorted.map(g => `<div class="product-group-title">${g.label}</div>` +
+    g.items.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).map(p => `
     <div class="product-card ${p.stock_qty <= 0 ? 'out-of-stock' : ''}" onclick="${p.stock_qty > 0 ? `addToCart(${p.id}, '${p.name.replace(/'/g,"")}', ${p.price})` : ''}">
       <div class="product-card-name">${p.name}</div>
       <div class="product-card-price">${p.price.toLocaleString('ar')} د.ع</div>
       <div class="product-card-stock">المخزون: ${p.stock_qty}</div>
     </div>
-  `).join('');
+  `).join('')).join('');
 }
 
 function handleBarcodeScan(event) {
