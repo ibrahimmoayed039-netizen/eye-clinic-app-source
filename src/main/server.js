@@ -224,6 +224,18 @@ function startServer(port, onReady) {
       .run(name.trim(), catRow ? catRow.name : '', catRow ? catRow.id : null, barcode, price, cost, stock_qty, req.params.id);
     broadcast('products'); res.json({ ok: true });
   });
+  // نقل منتجات محددة (بالمعرّفات) إلى فئة/فرع معيّن
+  app.post('/api/products/move', (req, res) => {
+    const db = getDb();
+    const ids = Array.isArray(req.body.ids) ? req.body.ids.map(Number).filter(Boolean) : [];
+    const cat = db.prepare('SELECT id, name FROM categories WHERE id=?').get(req.body.category_id);
+    if (!ids.length) return res.status(400).json({ error: 'لم تحدد أي منتج' });
+    if (!cat) return res.status(404).json({ error: 'الفئة الهدف غير موجودة' });
+    const upd = db.prepare('UPDATE products SET category_id=?, category=? WHERE id=?');
+    db.transaction(() => ids.forEach(id => upd.run(cat.id, cat.name, id)))();
+    broadcast('products');
+    res.json({ moved: ids.length });
+  });
   // نقل جماعي لمنتجات فئة رئيسية إلى فئة رئيسية أخرى (مع إنشاء الفروع بنفس الأسماء تلقائيًا)
   // يُستخدم لفصل المنتجات التي تداخلت سابقًا؛ يمكن تحديد سعر البيع لنقل المنتجات ذات السعر المحدد فقط.
   app.post('/api/products/bulk-move', (req, res) => {

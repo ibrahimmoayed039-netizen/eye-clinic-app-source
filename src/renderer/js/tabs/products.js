@@ -1,5 +1,7 @@
 let ALL_PRODUCTS_CACHE = [];
 let ALL_CATEGORIES_CACHE = [];
+let PRODUCTS_SELECTED = new Set();
+let PRODUCTS_VISIBLE_IDS = [];
 
 async function renderProductsTab(container) {
   ALL_CATEGORIES_CACHE = await API.get('/api/categories');
@@ -11,7 +13,9 @@ async function renderProductsTab(container) {
           <option value="">كل الفئات</option>
           ${categoryOptionsHtml(ALL_CATEGORIES_CACHE, '')}
         </select>
+        <input id="pr-price-filter" inputmode="decimal" placeholder="السعر" style="width:110px" oninput="formatNumberInput(this); loadProducts()">
         <button class="btn secondary" onclick="openCategoryManager()">🏷️ إدارة الفئات</button>
+        <button class="btn" id="pr-move-btn" onclick="openMoveSelectedModal()" style="display:none"></button>
         <button class="btn secondary" onclick="openBulkMoveModal()">↔️ نقل جماعي بين الفئات</button>
         <button class="btn" onclick="openProductModal()">+ إضافة منتج</button>
       </div>
@@ -29,15 +33,19 @@ async function loadProducts() {
   let filtered = rows;
   if (search) filtered = filtered.filter(p => p.name.toLowerCase().includes(search) || (p.barcode || '').includes(search));
   if (cat) filtered = filtered.filter(p => p.category_id === Number(cat));
+  const priceTxt = document.getElementById('pr-price-filter')?.value || '';
+  if (priceTxt) filtered = filtered.filter(p => p.price === unformatNumber(priceTxt));
+  PRODUCTS_VISIBLE_IDS = filtered.map(p => p.id);
 
   const box = document.getElementById('products-table');
   if (!filtered.length) { box.innerHTML = '<div class="empty">لا توجد منتجات بعد</div>'; return; }
   box.innerHTML = `
     <table>
-      <thead><tr><th>#</th><th>الاسم</th><th>الفئة</th><th>الباركود</th><th>السعر</th><th>التكلفة</th><th>المخزون</th><th>إجراءات</th></tr></thead>
+      <thead><tr><th><input type="checkbox" id="pr-select-all" onchange="toggleSelectAllProducts(this.checked)"></th><th>#</th><th>الاسم</th><th>الفئة</th><th>الباركود</th><th>السعر</th><th>التكلفة</th><th>المخزون</th><th>إجراءات</th></tr></thead>
       <tbody>
         ${filtered.map(p => `
           <tr>
+            <td><input type="checkbox" class="pr-sel" ${PRODUCTS_SELECTED.has(p.id) ? 'checked' : ''} onchange="toggleSelectProduct(${p.id}, this.checked)"></td>
             <td>${p.id}</td>
             <td>${p.name}</td>
             <td>${categoryPathLabel(p)}</td>
@@ -54,6 +62,59 @@ async function loadProducts() {
       </tbody>
     </table>
   `;
+  updateSelectionUI();
+}
+
+function toggleSelectProduct(id, on) {
+  on ? PRODUCTS_SELECTED.add(id) : PRODUCTS_SELECTED.delete(id);
+  updateSelectionUI();
+}
+
+function toggleSelectAllProducts(on) {
+  PRODUCTS_VISIBLE_IDS.forEach(id => on ? PRODUCTS_SELECTED.add(id) : PRODUCTS_SELECTED.delete(id));
+  document.querySelectorAll('.pr-sel').forEach(cb => { cb.checked = on; });
+  updateSelectionUI();
+}
+
+function updateSelectionUI() {
+  const btn = document.getElementById('pr-move-btn');
+  if (btn) {
+    btn.style.display = PRODUCTS_SELECTED.size ? '' : 'none';
+    btn.textContent = `↔️ نقل المحدد (${PRODUCTS_SELECTED.size})`;
+  }
+  const all = document.getElementById('pr-select-all');
+  if (all) all.checked = PRODUCTS_VISIBLE_IDS.length > 0 && PRODUCTS_VISIBLE_IDS.every(id => PRODUCTS_SELECTED.has(id));
+}
+
+function openMoveSelectedModal() {
+  if (!PRODUCTS_SELECTED.size) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal" style="width:420px">
+      <h3>↔️ نقل ${PRODUCTS_SELECTED.size} منتج</h3>
+      <div class="form-group"><label>الفئة / الفرع الهدف</label>
+        <select id="mv-target">${categoryOptionsHtml(ALL_CATEGORIES_CACHE, '')}</select></div>
+      <div class="modal-actions">
+        <button class="btn secondary" onclick="this.closest('.modal-overlay').remove()">إلغاء</button>
+        <button class="btn" onclick="submitMoveSelected()">نقل</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+
+async function submitMoveSelected() {
+  const target = Number(document.getElementById('mv-target').value);
+  if (!target) { showAlertModal('اختر الفئة الهدف'); return; }
+  try {
+    const r = await API.post('/api/products/move', { ids: [...PRODUCTS_SELECTED], category_id: target });
+    PRODUCTS_SELECTED.clear();
+    closeTopModal();
+    await loadProducts();
+    showAlertModal(`تم نقل ${r.moved} منتج`);
+  } catch (err) {
+    showAlertModal('تعذر النقل: ' + err.message);
+  }
 }
 
 async function deleteProduct(id) {
